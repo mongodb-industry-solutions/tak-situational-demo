@@ -322,7 +322,9 @@ function extractEmergencyType(xmlStr) {
   return m?.[1]?.trim() ?? null;
 }
 
-export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale, onPlaceMarker, onDeleteMarker }) {
+// `readOnly` is for the mission replay: same rendering, but no marker tool and
+// no remove buttons, because a completed mission accepts no writes.
+export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale, onPlaceMarker, onDeleteMarker, readOnly = false }) {
   const mapRef = useRef(null);
   const [mapMode, setMapMode] = useState("pan");
   const [markerType, setMarkerType] = useState("a-f-G");
@@ -434,20 +436,22 @@ export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale
               <Popup>
                 <div style={{ display: "flex", flexDirection: "column", gap: "6px", minWidth: "120px" }}>
                   <strong style={{ fontSize: "13px" }}>{label}</strong>
-                  <button
-                    onClick={() => onDeleteMarker(item._id)}
-                    style={{
-                      fontSize: "12px",
-                      cursor: "pointer",
-                      color: "#ef4444",
-                      background: "none",
-                      border: "1px solid #ef4444",
-                      borderRadius: "3px",
-                      padding: "2px 6px",
-                    }}
-                  >
-                    Remove
-                  </button>
+                  {!readOnly && (
+                    <button
+                      onClick={() => onDeleteMarker(item._id)}
+                      style={{
+                        fontSize: "12px",
+                        cursor: "pointer",
+                        color: "#ef4444",
+                        background: "none",
+                        border: "1px solid #ef4444",
+                        borderRadius: "3px",
+                        padding: "2px 6px",
+                      }}
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
               </Popup>
             </Marker>
@@ -485,54 +489,59 @@ export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale
                     <div><strong>Author:</strong> {photo.e || "—"}</div>
                     <div><strong>Time:</strong> {time}</div>
                   </div>
-                  <button
-                    onClick={() => onDeleteMarker(photo.itemId)}
-                    style={{
-                      fontSize: "12px",
-                      cursor: "pointer",
-                      color: "#ef4444",
-                      background: "none",
-                      border: "1px solid #ef4444",
-                      borderRadius: "3px",
-                      padding: "2px 6px",
-                    }}
-                  >
-                    Remove marker
-                  </button>
+                  {!readOnly && (
+                    <button
+                      onClick={() => onDeleteMarker(photo.itemId)}
+                      style={{
+                        fontSize: "12px",
+                        cursor: "pointer",
+                        color: "#ef4444",
+                        background: "none",
+                        border: "1px solid #ef4444",
+                        borderRadius: "3px",
+                        padding: "2px 6px",
+                      }}
+                    >
+                      Remove marker
+                    </button>
+                  )}
                 </div>
               </Popup>
             </Marker>
           );
         })}
 
-        <MarkerPlacer active={mapMode === "marker"} onMapClick={handleMapClick} />
+        <MarkerPlacer active={!readOnly && mapMode === "marker"} onMapClick={handleMapClick} />
       </MapContainer>
 
-      {/* Toolbar wrapper — flex row so submenu sits naturally to the right */}
-      <div
-        style={{
-          position: "absolute",
-          top: "10px",
-          left: "10px",
-          zIndex: 1000,
-          display: "flex",
-          flexDirection: "row",
-          gap: "6px",
-          alignItems: "flex-start",
-        }}
-      >
-        <MapToolbar mode={mapMode} onModeChange={setMapMode} />
-        {mapMode === "marker" && (
-          <MarkerSubmenu
-            markerType={markerType}
-            onMarkerTypeChange={setMarkerType}
-            prefix={prefix}
-            onPrefixChange={setPrefix}
-            nextLabel={nextLabel}
-            placing={placing}
-          />
-        )}
-      </div>
+      {/* Toolbar wrapper — flex row so submenu sits naturally to the right.
+          Hidden entirely in read-only mode (mission replay). */}
+      {!readOnly && (
+        <div
+          style={{
+            position: "absolute",
+            top: "10px",
+            left: "10px",
+            zIndex: 1000,
+            display: "flex",
+            flexDirection: "row",
+            gap: "6px",
+            alignItems: "flex-start",
+          }}
+        >
+          <MapToolbar mode={mapMode} onModeChange={setMapMode} />
+          {mapMode === "marker" && (
+            <MarkerSubmenu
+              markerType={markerType}
+              onMarkerTypeChange={setMarkerType}
+              prefix={prefix}
+              onPrefixChange={setPrefix}
+              nextLabel={nextLabel}
+              placing={placing}
+            />
+          )}
+        </div>
+      )}
     </div>
   );
 }

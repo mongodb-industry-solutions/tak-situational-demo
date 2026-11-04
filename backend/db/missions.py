@@ -126,7 +126,17 @@ def actors(mission_id: str) -> list[dict]:
 
 
 def actor_uids(mission_id: str) -> list[str]:
-    return [a["uid"] for a in actors(mission_id)]
+    """Just the actor ids — cheap enough to call on every scoped read.
+
+    `distinct` is served from the {missionId, b} index, whereas actors() has to
+    group every sample. The read endpoints poll every 2 s and only need the ids,
+    so they get this instead of the full aggregation.
+    """
+    return [
+        u
+        for u in _db.get_collection(SAMPLE).distinct("uid", {"missionId": mission_id})
+        if u
+    ]
 
 
 def window(mission_id: str) -> tuple[int, int | None]:

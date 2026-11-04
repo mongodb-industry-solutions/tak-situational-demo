@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import { usePolling } from "@/lib/hooks/usePolling";
 import { isStale } from "@/components/Map/useMap";
 import { filterByCallsign } from "@/lib/filterByCallsign";
+import { useMissionScopeId, missionQuery } from "@/lib/hooks/useMission";
 
 const SENTINEL = 9999999;
 
@@ -27,23 +28,26 @@ function parseGroup(xml) {
 }
 
 export function useNodeStatus(callsigns) {
+  const missionId = useMissionScopeId();
+  const qs = missionQuery(missionId);
+
   const fetchTracks = useCallback(async () => {
-    const res = await fetch("/api/tracks");
+    const res = await fetch(`/api/tracks${qs}`);
     if (!res.ok) throw new Error("Failed to fetch tracks");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const fetchAlerts = useCallback(async () => {
-    const res = await fetch("/api/alerts");
+    const res = await fetch(`/api/alerts${qs}`);
     if (!res.ok) throw new Error("Failed to fetch alerts");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const fetchTelemetry = useCallback(async () => {
-    const res = await fetch("/api/telemetry");
+    const res = await fetch(`/api/telemetry${qs}`);
     if (!res.ok) throw new Error("Failed to fetch telemetry");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const { data: tracks, loading } = usePolling(fetchTracks, 2000);
   const { data: alerts } = usePolling(fetchAlerts, 2000);

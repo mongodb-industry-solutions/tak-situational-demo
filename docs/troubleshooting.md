@@ -14,6 +14,42 @@ make status     # pods/services across tak, ditto, mongodb
 
 ## Setup
 
+### `kubectl` uses the wrong cluster, or "cannot reach a cluster"
+
+**Symptom.** `make verify` fails on its very first check with _"kubectl cannot
+reach a cluster"_ even though `make setup` just finished. Or a `make setup` run
+prints something like:
+
+```
+Error from server (Forbidden): deployments.apps "ollama" is forbidden:
+User you@example.com cannot get resource "deployments" in ... namespace "tak"
+```
+
+An **email address** is the giveaway: the kind cluster authenticates with a
+client certificate and has no idea who you are. That error means kubectl was
+talking to a _different_ cluster.
+
+**Cause.** kubectl is pointed at an ambient kubeconfig (a corporate cluster)
+rather than this stack's own. The local stack deliberately uses a dedicated
+kubeconfig so that cannot happen — but if that file is missing or stale (the
+cluster predates the dedicated config, or the file was deleted), the scripts
+fall back to whatever `KUBECONFIG` resolves to, and a corporate kubeconfig
+refresh can switch the context mid-run.
+
+**Fix.**
+
+```bash
+kind export kubeconfig --name tak-situational-demo \
+  --kubeconfig ~/.kube/tak-situational-demo-config
+export KUBECONFIG=~/.kube/tak-situational-demo-config   # this shell only
+make verify
+```
+
+`make setup` now does that export on every run (including when the cluster
+already exists), `make kubeconfig` prints the export line, and `make verify`
+fails with this same guidance instead of a vague message. Override the path with
+`KIND_KUBECONFIG` if you keep your kubeconfigs elsewhere.
+
 ### `setup.sh` hangs at "waiting for Ops Manager"
 
 The longest step by design (10–15 min). If it stalls past ~15 minutes:

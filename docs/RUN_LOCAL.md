@@ -27,6 +27,25 @@ OpenStreetMap basemap tiles.
 | `helm`                               | `brew install helm`                                                        |
 | `openssl`, `curl`, `python3`, `lsof` | ship with macOS; on Linux, `lsof` may need installing (`apt install lsof`) |
 
+### Kubeconfig
+
+The local stack uses its **own** kubeconfig, so an ambient `KUBECONFIG` (a
+corporate cluster, say) can never redirect `kubectl` at the wrong cluster:
+
+- Default path: `~/.kube/tak-situational-demo-config` (override with `KIND_KUBECONFIG`).
+- `setup.sh` creates the cluster with `--kubeconfig "$KIND_KUBECONFIG"` and
+  exports `KUBECONFIG` for every `kubectl` call; `verify.sh` / `reset.sh` /
+  `pull-models.sh`, and the `make status` / `make logs` / `make pair` /
+  `make rebuild` targets, all use the same file.
+- To drive the cluster by hand, `make kubeconfig` prints the export line, or use
+  it inline: `KUBECONFIG=~/.kube/tak-situational-demo-config kubectl -n tak get pods`.
+
+Without this, a corporate kubeconfig refresh part-way through `make setup` can
+silently switch the context — you get a `Forbidden` from a corporate identity in
+the middle of the run, and `make verify` afterwards claims it "cannot reach a
+cluster" while the stack is perfectly healthy. See
+[troubleshooting](troubleshooting.md#kubectl-uses-the-wrong-cluster-or-cannot-reach-a-cluster).
+
 ### Hardware
 
 - **32 GB RAM recommended.** The budget: Ops Manager (~4 GB) + its 3-member

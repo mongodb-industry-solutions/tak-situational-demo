@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
@@ -6,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 load_dotenv()
 
+import recorder
 from routers import (
     alerts,
     chat,
@@ -13,12 +15,30 @@ from routers import (
     files,
     genymotion,
     mapitems,
+    missions,
     systemai,
     telemetry,
     tracks,
 )
 
-app = FastAPI(title="TAK Situational Demo")
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Start the mission recorder with the app, and stop it cleanly on shutdown.
+
+    The recorder is a background thread that tails the `track` change stream
+    while a mission is active — see recorder.py. It is harmless when no mission
+    is running (it just idles), and it must never be able to take the API down,
+    so it owns its own error handling.
+    """
+    stop_recorder = recorder.start()
+    try:
+        yield
+    finally:
+        stop_recorder.set()
+
+
+app = FastAPI(title="TAK Situational Demo", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,6 +47,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(missions.router, prefix="/api")
 app.include_router(tracks.router, prefix="/api")
 app.include_router(chat.router, prefix="/api")
 app.include_router(mapitems.router, prefix="/api")

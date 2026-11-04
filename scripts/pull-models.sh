@@ -19,6 +19,9 @@ if [ -f "$ROOT/.env" ]; then
   set -a; . "$ROOT/.env"; set +a
 fi
 
+# Use the local stack's dedicated kubeconfig (isolated from any ambient KUBECONFIG).
+export KUBECONFIG="$(kind_kubeconfig)"
+
 NS_APP="tak"
 # Must stay in step with LLM_MODEL in infra/local/backend.yaml.
 OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:7b}"

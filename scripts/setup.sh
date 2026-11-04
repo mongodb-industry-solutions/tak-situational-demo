@@ -30,6 +30,12 @@ if [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
 
+# Isolate the local stack from any ambient KUBECONFIG (e.g. a corporate
+# cluster). Everything below — including the kind commands — then operates on
+# this one file, so a config refresh elsewhere on the machine cannot hijack the
+# run part-way through. Placed after .env so a KIND_CLUSTER override is honoured.
+export KUBECONFIG="$(kind_kubeconfig)"
+
 # ---- configuration (override via .env or the environment) -----------------
 CLUSTER="${KIND_CLUSTER:-tak-situational-demo}"
 NS_DB="mongodb"                  # MCK operator + Ops Manager + MongoDB EA
@@ -95,8 +101,14 @@ fi
 step "kind cluster ($CLUSTER)"
 if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then
   ok "cluster already exists"
+  # Re-export it into OUR kubeconfig. The cluster may predate the dedicated
+  # kubeconfig, or the file may have been deleted — and without this the
+  # use-context below fails, or worse, kubectl falls through to an ambient
+  # config and starts operating on the wrong cluster.
+  kind export kubeconfig --name "$CLUSTER" --kubeconfig "$KUBECONFIG"
 else
-  kind create cluster --name "$CLUSTER" --config infra/k8s/kind-cluster.yaml
+  # --kubeconfig keeps the new cluster out of the user's default config.
+  kind create cluster --name "$CLUSTER" --config infra/k8s/kind-cluster.yaml --kubeconfig "$KUBECONFIG"
   ok "cluster created"
 fi
 kubectl config use-context "kind-$CLUSTER" >/dev/null
@@ -555,6 +567,7 @@ cat <<EOF
 
   ${C_BOLD}5) Dev tooling (local only)${C_RESET}
      Backend API docs: $(hl "http://backend.localtest.me/docs")
+     kubectl:          $(hl "export KUBECONFIG=$KUBECONFIG")   ${C_GREY}(or: make kubeconfig)${C_RESET}
 
   ${C_GREY}Smoke test:${C_RESET} ./scripts/verify.sh   ${C_GREY}Status:${C_RESET} make status   ${C_GREY}Tear down:${C_RESET} make reset
 

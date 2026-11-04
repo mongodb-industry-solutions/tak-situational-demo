@@ -22,6 +22,10 @@ if [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
 
+# Use the local stack's dedicated kubeconfig (isolated from any ambient KUBECONFIG).
+export KUBECONFIG="$(kind_kubeconfig)"
+
+CLUSTER="${KIND_CLUSTER:-tak-situational-demo}"
 NS_DB="mongodb"; NS_DITTO="ditto"; NS_APP="tak"
 # Fixed on purpose: the MongoDBUser roles, post-init Job, Ditto data bridge and
 # backend values all hard-code it. Do NOT read DATABASE_NAME here — it is the
@@ -39,7 +43,15 @@ step "cluster + workloads"
 if kubectl cluster-info >/dev/null 2>&1; then
   ok "kubectl can reach the cluster ($(kubectl config current-context))"
 else
-  die "kubectl cannot reach a cluster — is the kind cluster running? (make status)"
+  # Almost always a kubeconfig problem rather than a dead cluster, so say so
+  # instead of leaving a vague "cannot reach a cluster" to puzzle over.
+  die "kubectl cannot reach the kind cluster '$CLUSTER' via $(kind_kubeconfig).
+
+       The stack uses its own kubeconfig so an ambient one cannot hijack it.
+       If that file is missing or stale, recreate it with:
+         kind export kubeconfig --name $CLUSTER --kubeconfig $(kind_kubeconfig)
+
+       If the cluster really is down: make setup (or make status)."
 fi
 
 for ns in "$NS_DB" "$NS_DITTO" "$NS_APP"; do

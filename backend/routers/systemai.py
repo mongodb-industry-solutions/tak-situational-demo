@@ -456,7 +456,6 @@ def _run_agent(
 
 class AskRequest(BaseModel):
     msg: str
-    session_id: str | None = None
     # Optional unit scope (the Simulate view sends ["ALPHA", "BRAVO"]). When
     # set, every data tool only returns documents for these callsigns.
     # Client-controlled: used only as values in a MongoDB $in filter, never in

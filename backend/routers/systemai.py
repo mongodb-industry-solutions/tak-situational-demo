@@ -1,12 +1,12 @@
 import json
 import os
 import time
-import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, StringConstraints
 
+from db import missions
 from db.mdb import db as _db
 
 router = APIRouter()
@@ -141,11 +141,32 @@ def _scoped(query: dict, callsigns: list[str] | None) -> dict:
     }
 
 
-def _execute_tool(name: str, inputs: dict, callsigns: list[str] | None = None) -> str:
+def _mission_scope(query: dict, mission_id: str | None) -> dict:
+    """Restrict a time-stamped query to a mission's window (no-op without one).
+
+    Keeps the agent's answers inside the mission the operator is looking at,
+    matching what the map, node list and comms feed show.
+    """
+    if not mission_id:
+        return query
+    return missions.scoped(query, mission_id)
+
+
+def _execute_tool(
+    name: str,
+    inputs: dict,
+    callsigns: list[str] | None = None,
+    mission_id: str | None = None,
+) -> str:
     now_ms = int(time.time() * 1000)
 
     if name == "get_nodes":
-        docs = list(_db.get_collection("track").find(_scoped({"_r": False}, callsigns)))
+        # Devices, not time: `track` is current state, so a mission's units are
+        # the ones recorded as its actors.
+        query: dict = {"_r": False}
+        if mission_id:
+            query["_id"] = {"$in": missions.actor_uids(mission_id)}
+        docs = list(_db.get_collection("track").find(_scoped(query, callsigns)))
         nodes = [
             {
                 "callsign": d.get("e") or d.get("c") or "UNKNOWN",
@@ -168,7 +189,9 @@ def _execute_tool(name: str, inputs: dict, callsigns: list[str] | None = None) -
             limit = 20
         docs = list(
             _db.get_collection("chat").find(
-                _scoped({"_r": False}, callsigns), sort=[("b", -1)], limit=limit
+                _mission_scope(_scoped({"_r": False}, callsigns), mission_id),
+                sort=[("b", -1)],
+                limit=limit,
             )
         )
         docs.reverse()
@@ -185,7 +208,9 @@ def _execute_tool(name: str, inputs: dict, callsigns: list[str] | None = None) -
 
     if name == "get_map_markers":
         docs = list(
-            _db.get_collection("mapitem").find(_scoped({"_r": False}, callsigns))
+            _db.get_collection("mapitem").find(
+                _mission_scope(_scoped({"_r": False}, callsigns), mission_id)
+            )
         )
         return json.dumps(
             [
@@ -202,7 +227,10 @@ def _execute_tool(name: str, inputs: dict, callsigns: list[str] | None = None) -
     if name == "get_alerts":
         docs = list(
             _db.get_collection("alert").find(
-                _scoped({"_r": False, "w": {"$ne": "b-a-o-can"}}, callsigns),
+                _mission_scope(
+                    _scoped({"_r": False, "w": {"$ne": "b-a-o-can"}}, callsigns),
+                    mission_id,
+                ),
                 sort=[("b", -1)],
                 limit=10,
             )
@@ -237,9 +265,11 @@ def _save_exchange(session_id: str, user_msg: str, ai_reply: str) -> None:
         {
             "$push": {
                 "messages": {
+                    # ts_ms lets a mission replay drop each turn onto the
+                    # timeline at the moment it was said.
                     "$each": [
-                        {"role": "user", "content": user_msg},
-                        {"role": "assistant", "content": ai_reply},
+                        {"role": "user", "content": user_msg, "ts_ms": now_ms},
+                        {"role": "assistant", "content": ai_reply, "ts_ms": now_ms},
                     ]
                 }
             },
@@ -276,7 +306,10 @@ def _get_anthropic_client():
 
 
 def _run_agent_anthropic(
-    history: list[dict], user_msg: str, callsigns: list[str] | None = None
+    history: list[dict],
+    user_msg: str,
+    callsigns: list[str] | None = None,
+    mission_id: str | None = None,
 ) -> str:
     client = _get_anthropic_client()
     messages: list[dict] = history + [{"role": "user", "content": user_msg}]
@@ -302,7 +335,9 @@ def _run_agent_anthropic(
                 {
                     "type": "tool_result",
                     "tool_use_id": block.id,
-                    "content": _execute_tool(block.name, block.input, callsigns),
+                    "content": _execute_tool(
+                        block.name, block.input, callsigns, mission_id
+                    ),
                 }
                 for block in response.content
                 if block.type == "tool_use"
@@ -316,7 +351,10 @@ def _run_agent_anthropic(
 
 # ── Ollama agent (local / self-hosted) ─────────────────────────────────────
 def _run_agent_ollama(
-    history: list[dict], user_msg: str, callsigns: list[str] | None = None
+    history: list[dict],
+    user_msg: str,
+    callsigns: list[str] | None = None,
+    mission_id: str | None = None,
 ) -> str:
     """Drive Ollama's native /api/chat endpoint, which supports tool calling.
 
@@ -379,7 +417,7 @@ def _run_agent_ollama(
                     {
                         "role": "tool",
                         "name": name,
-                        "content": _execute_tool(name, args, callsigns),
+                        "content": _execute_tool(name, args, callsigns, mission_id),
                     }
                 )
 
@@ -406,11 +444,14 @@ def _system_prompt(callsigns: list[str] | None) -> str:
 
 
 def _run_agent(
-    history: list[dict], user_msg: str, callsigns: list[str] | None = None
+    history: list[dict],
+    user_msg: str,
+    callsigns: list[str] | None = None,
+    mission_id: str | None = None,
 ) -> str:
     if _PROVIDER == "ollama":
-        return _run_agent_ollama(history, user_msg, callsigns)
-    return _run_agent_anthropic(history, user_msg, callsigns)
+        return _run_agent_ollama(history, user_msg, callsigns, mission_id)
+    return _run_agent_anthropic(history, user_msg, callsigns, mission_id)
 
 
 class AskRequest(BaseModel):
@@ -495,15 +536,26 @@ def ask_atlas(body: AskRequest):
             detail="No LLM backend configured (set OLLAMA_BASE_URL or LLM_API_KEY)",
         )
 
+    # The AI panel is part of the mission. It runs only against the active
+    # mission, and its conversation is stored under that mission's own session
+    # id so the turns can be replayed alongside everything else. (The client no
+    # longer chooses the session — body.session_id is accepted and ignored.)
+    mission = missions.active()
+    if not mission:
+        raise HTTPException(
+            status_code=409,
+            detail="No active mission — start or join one before using LEAFY-AI.",
+        )
+
     msg = body.msg.strip()
     if not msg:
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
-    session_id = body.session_id or str(uuid.uuid4())
+    session_id = mission["ai_session_id"]
     history = _load_history(session_id)
 
     try:
-        reply = _run_agent(history, msg, body.callsigns)
+        reply = _run_agent(history, msg, body.callsigns, mission["_id"])
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"AI agent error: {exc}") from exc
 

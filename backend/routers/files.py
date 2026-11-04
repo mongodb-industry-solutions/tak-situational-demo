@@ -5,6 +5,7 @@ import time
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 
+from db import missions
 from db.mdb import db as _db
 
 router = APIRouter()
@@ -19,12 +20,18 @@ def _serialise(doc):
 
 
 @router.get("/files")
-async def get_files():
+async def get_files(mission_id: str | None = None):
     """Return image file metadata. Coordinates are included only when the
-    associated mapitem is still active (not tombstoned)."""
+    associated mapitem is still active (not tombstoned).
+
+    With `mission_id`, only photos attached inside that mission's window.
+    """
     collection = _db.get_collection("file")
+    match: dict = {"_r": False, "mime": {"$regex": "^image/"}}
+    if mission_id:
+        match = missions.scoped(match, mission_id)
     pipeline = [
-        {"$match": {"_r": False, "mime": {"$regex": "^image/"}}},
+        {"$match": match},
         {
             "$lookup": {
                 "from": "mapitem",
@@ -124,6 +131,11 @@ async def get_thumbnail(file_id: str):
 @router.delete("/files/{file_id}", status_code=200)
 async def delete_file(file_id: str):
     """Tombstone the file and its associated mapitem so deletion propagates to ATAK."""
+    if not missions.active():
+        raise HTTPException(
+            status_code=409,
+            detail="No active mission — a completed mission is read-only.",
+        )
     file_col = _db.get_collection("file")
     doc = file_col.find_one({"_id": file_id, "_r": False})
     if not doc:

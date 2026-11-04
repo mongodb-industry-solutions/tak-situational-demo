@@ -89,7 +89,13 @@ spec:
                 // re-run. The samples index is what makes replay queries (all
                 // samples for one mission, ordered by time) cheap.
                 target.mission_track_sample.createIndex({ missionId: 1, b: 1 });
-                target.mission.createIndex({ status: 1 });
+                // At most one ACTIVE mission, enforced by the database rather
+                // than by a check-then-insert in the API — two concurrent
+                // requests could both pass that check.
+                target.mission.createIndex(
+                  { status: 1 },
+                  { unique: true, partialFilterExpression: { status: "active" } }
+                );
                 target.mission.createIndex({ favorite: -1, started_at_ms: -1 });
                 print("mission indexes ensured");
 

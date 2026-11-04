@@ -5,32 +5,49 @@ import Map from "@/components/Map/Map";
 import ChatPanel from "@/components/ChatPanel/ChatPanel";
 import NodeStatus from "@/components/NodeStatus/NodeStatus";
 import AiChatPanel from "@/components/AiChatPanel/AiChatPanel";
+import MissionWizard from "@/components/MissionWizard/MissionWizard";
+import { useMission } from "@/lib/hooks/useMission";
+import { palette } from "@leafygreen-ui/palette";
 
 export default function Home() {
+  const { active, loaded } = useMission();
+
   return (
     <main style={{ backgroundColor: "#0d1117", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
       <NavBar />
-      <div style={{ flex: 1, minHeight: 0, display: "flex", padding: "12px", gap: "12px", overflow: "hidden" }}>
 
-        {/* LEFT — 260px, scrollable node panel */}
-        <div style={{ width: 260, flexShrink: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-          <NodeStatus />
+      {/* The dashboard is always scoped to one mission, so with none running
+          there is nothing meaningful to render — the wizard is the gate. Every
+          panel below reads its mission scope from context. */}
+      {!loaded ? (
+        <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: palette.gray.dark1, fontFamily: "monospace", fontSize: 12 }}>
+          Loading mission state…
         </div>
+      ) : !active ? (
+        <MissionWizard />
+      ) : (
+        <div style={{ flex: 1, minHeight: 0, display: "flex", padding: "12px", gap: "12px", overflow: "hidden" }}>
 
-        {/* CENTRE — flex-1, map + AI chat stacked */}
-        <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "12px" }}>
-          <div style={{ flex: 1, minHeight: 0, borderRadius: "6px", overflow: "hidden", position: "relative", zIndex: 0 }}>
-            <Map />
+          {/* LEFT — 260px, scrollable node panel */}
+          <div style={{ width: 260, flexShrink: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+            <NodeStatus />
           </div>
-          <AiChatPanel />
-        </div>
 
-        {/* RIGHT — 280px, unified comms */}
-        <div style={{ width: 280, flexShrink: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
-          <ChatPanel />
-        </div>
+          {/* CENTRE — flex-1, map + AI chat stacked */}
+          <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "12px" }}>
+            <div style={{ flex: 1, minHeight: 0, borderRadius: "6px", overflow: "hidden", position: "relative", zIndex: 0 }}>
+              <Map />
+            </div>
+            <AiChatPanel />
+          </div>
 
-      </div>
+          {/* RIGHT — 280px, unified comms */}
+          <div style={{ width: 280, flexShrink: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
+            <ChatPanel />
+          </div>
+
+        </div>
+      )}
     </main>
   );
 }

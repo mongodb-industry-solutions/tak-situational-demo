@@ -30,7 +30,8 @@ Ditto Big Peer  (ns: ditto — store · subscription · api, Kafka transaction l
    │      change streams w/ pre+post images, CRDT conflict resolution
    ▼
 MongoDB Enterprise Advanced  (ns: mongodb — single-member RS, SCRAM)
-   │      db tak_demo: track · mapitem · chat · file · alert  (+ ai_sessions)
+   │      db tak_demo: track · mapitem · chat · file · alert
+   │                  (+ ai_sessions · mission · mission_track_sample)
    │  (3) pymongo
    ▼
 FastAPI backend  (ns: tak, internal-only Service)
@@ -46,14 +47,16 @@ device through the Big Peer and the mesh (1).
 
 ### Which way is each collection driven?
 
-| Collection    | Primary writer            | Dashboard does                               |
-| ------------- | ------------------------- | -------------------------------------------- |
-| `track`       | devices (PLI, high churn) | read only                                    |
-| `mapitem`     | both                      | read · place marker · tombstone              |
-| `chat`        | both                      | read · send message                          |
-| `file`        | devices                   | read metadata · proxy thumbnails · tombstone |
-| `alert`       | devices                   | read                                         |
-| `ai_sessions` | backend                   | read/write — **never synced to Ditto**       |
+| Collection             | Primary writer            | Dashboard does                               |
+| ---------------------- | ------------------------- | -------------------------------------------- |
+| `track`                | devices (PLI, high churn) | read only                                    |
+| `mapitem`              | both                      | read · place marker · tombstone              |
+| `chat`                 | both                      | read · send message                          |
+| `file`                 | devices                   | read metadata · proxy thumbnails · tombstone |
+| `alert`                | devices                   | read                                         |
+| `ai_sessions`          | backend                   | read/write — **never synced to Ditto**       |
+| `mission`              | backend                   | read/write — **never synced to Ditto**       |
+| `mission_track_sample` | backend (recorder)        | written by the recorder · read for replay    |
 
 ## Components
 
@@ -131,6 +134,32 @@ means stale — rendered greyed out with a `⚠ STALE` tooltip, and red-bordered
 the node panel. Stale nodes are **never removed**: a last known position is
 operationally valuable, and silently dropping a unit from the map would be worse
 than showing it as old.
+
+### Missions are a command-side recording, not a Ditto concept
+
+ATAK has no notion of a mission, so missions never cross the mesh. `mission`
+and `mission_track_sample` are dashboard-only collections — no pre/post images,
+and deliberately absent from the `BigPeerDataBridge`. Adding them to the
+connector would push documents to devices that cannot interpret them.
+
+A mission is a **time window**, and almost everything it "contains" is derived
+rather than copied: `chat`, `mapitem`, `alert` and `file` are append-only and
+carry a `b` epoch-millis timestamp, so a mission's slice is a range query over
+the live collections. Copying them would duplicate the edge data and make a
+mission delete look like a real delete to the devices.
+
+Movement is the exception. `track` keeps only the latest position per device
+and is overwritten in place, so its history does not exist to query. The
+recorder (`backend/recorder.py`) closes that gap by tailing the `track`
+**change stream** and appending every update to `mission_track_sample` — the
+same change-stream mechanism, with the same pre/post images, that the Ditto
+connector already depends on. No new infrastructure, and no extra load on the
+devices.
+
+Lifecycle rules live in `backend/routers/missions.py`: at most one active
+mission; a completed mission is read-only (the write endpoints return 409); a
+past mission cannot be opened while one is running; and deleting a mission
+removes its samples and AI session but leaves the synced collections alone.
 
 ### One image, runtime configuration, no `NEXT_PUBLIC_*`
 

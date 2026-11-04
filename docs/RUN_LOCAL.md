@@ -145,9 +145,11 @@ make verify
 Checks each layer in the order data actually flows, so the first failure tells
 you where the pipeline broke: workloads → MongoDB EA (including that all five
 collections really have `changeStreamPreAndPostImages` enabled) → Big Peer →
-connector → HTTP surface → **a live MongoDB → Ditto round-trip** (writes a probe
-document into MongoDB and reads it back through the Big Peer HTTP API with DQL,
-then cleans up) → the AI panel.
+connector → HTTP surface → **the mission write gate** (creates a throwaway
+mission, proves writes are refused without one and read-only after it is
+completed, then deletes it) → **a live MongoDB → Ditto round-trip** (writes a
+probe document into MongoDB and reads it back through the Big Peer HTTP API
+with DQL, then cleans up) → the AI panel.
 
 The AI panel is a required check — `setup.sh` pulls the model synchronously, so
 a missing model is a real failure. Truly optional pieces (ATAK devices,
@@ -187,6 +189,7 @@ ADMIN_PW=$(kubectl -n mongodb get secret tak-mongodb-tak-admin-admin \
   -o jsonpath='{.data.password}' | openssl base64 -d -A)
 echo "mongodb://admin:${ADMIN_PW}@localhost:27017/?authSource=admin&directConnection=true"
 # data lives in db `tak_demo`: track · mapitem · chat · file · alert
+#   (+ ai_sessions · mission · mission_track_sample)
 ```
 
 **Ops Manager** — <http://localhost:8080>:
@@ -198,6 +201,37 @@ kubectl -n mongodb get secret ops-manager-admin-secret -o jsonpath='{.data.Passw
 
 Worth opening at least once: it is the same control plane a customer running EA
 on-prem uses, showing the automation agent and deployment topology.
+
+---
+
+## Running a mission
+
+The dashboard is mission-scoped: with no mission running it shows the mission
+wizard, and every panel is filtered to the mission you are in.
+
+1. **Start a mission** — name, description, goal. Recording starts immediately.
+2. **Add devices** — the wizard shows the mesh-join QR (the same values `make
+pair` prints). Units appear in the actor list as they check in.
+3. **Operate** — chat, markers, photos, PLI and AI all stream in and are
+   recorded.
+4. **Complete** — the nav bar's _Complete_ action closes the mission. It becomes
+   read-only: chat, markers, deletes and the AI panel are refused from then on.
+
+Replay a finished mission from **Missions** in the nav bar (or `/missions`). The
+player scrubs a timeline: units move, chat and markers appear, and recorded AI
+turns land in order. Favorites pin a mission to the top of the list; deleting one
+removes the mission, its recorded positions and its AI conversation — never the
+synced collections.
+
+Notes:
+
+- **One mission at a time.** Starting a second one `409`s; complete the first.
+- A past mission **cannot be opened while one is active**.
+- Missions are a command-side concept — devices never see them, so the connector
+  and the ATAK plugin are unaffected.
+- Movement history comes from the `track` change stream, recorded into
+  `mission_track_sample`. If the backend restarts mid-mission there may be a
+  short gap in a device's track; live positions are unaffected.
 
 ---
 

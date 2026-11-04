@@ -88,14 +88,16 @@ connector uses 1:1 ID mapping (`fields: [_id]`).
 
 ## Collections
 
-| Collection    | Content                                                                                                             | Status                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `track`       | PLI — transient device positions                                                                                    | ✅ used                              |
-| `mapitem`     | Persistent map graphics                                                                                             | ✅ used (read + write)               |
-| `chat`        | Chat messages — **real fields are `msg`, `e`, `b`**, not `message`/`authorCallsign`/`time` as the schema doc claims | ✅ used (read + write)               |
-| `file`        | Attached files/photos; `thumb._id` is BSON Binary                                                                   | ✅ used (metadata + thumbnail proxy) |
-| `alert`       | Alerts; cancelled ones have `w == "b-a-o-can"`                                                                      | ✅ used                              |
-| `ai_sessions` | AI chat history — backend-only, **never synced to Ditto**                                                           | ✅ used                              |
+| Collection             | Content                                                                                                             | Status                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `track`                | PLI — transient device positions                                                                                    | ✅ used                              |
+| `mapitem`              | Persistent map graphics                                                                                             | ✅ used (read + write)               |
+| `chat`                 | Chat messages — **real fields are `msg`, `e`, `b`**, not `message`/`authorCallsign`/`time` as the schema doc claims | ✅ used (read + write)               |
+| `file`                 | Attached files/photos; `thumb._id` is BSON Binary                                                                   | ✅ used (metadata + thumbnail proxy) |
+| `alert`                | Alerts; cancelled ones have `w == "b-a-o-can"`                                                                      | ✅ used                              |
+| `ai_sessions`          | AI chat history — backend-only, **never synced to Ditto**                                                           | ✅ used                              |
+| `mission`              | Mission definitions (name/description/goal/status/favorite) — backend-only, **never synced to Ditto**               | ✅ used (read + write)               |
+| `mission_track_sample` | Recorded PLI history per mission, written by the recorder — backend-only, **never synced**                          | ✅ used (replay)                     |
 
 All five synced collections **must** have `changeStreamPreAndPostImages`
 enabled or the Ditto connector refuses to start. Handled by
@@ -111,6 +113,28 @@ Date.now() > doc.o; // doc.o is set by the Ditto ATAK plugin
 - Stale nodes render **greyed out** with a `⚠ STALE` tooltip on the map, and a
   red border in NodeStatus.
 - **Never remove stale nodes** — the last known position is the point.
+
+## Missions
+
+The dashboard is always scoped to exactly one mission — the live one, or a past
+one being replayed. A mission is a **command-side construct only**: ATAK
+devices know nothing about it, so `mission` and `mission_track_sample` are
+dashboard-only (no pre/post images, not in the DataBridge).
+
+- **One active mission at a time.** `POST /api/missions` 409s otherwise.
+- **A completed mission is read-only.** Chat, markers, deletes and the AI panel
+  all 409 when no mission is active. Device-originated writes cannot be blocked
+  (the connector writes straight to MongoDB), so "read-only" means the
+  dashboard.
+- **Movement is recorded; everything else is derived.** `chat`/`mapitem`/
+  `alert`/`file` are filtered by the mission's `b` time window; positions come
+  from `mission_track_sample`, appended by `backend/recorder.py` tailing the
+  `track` change stream.
+- **Deleting a mission** removes the mission, its samples and its AI session —
+  never the synced collections, which would tombstone them onto devices.
+- Frontend: the gate is `components/MissionWizard`; live panels read their scope
+  from `useMission()` (`lib/hooks/useMission.js`) and pass `?mission_id=`. The
+  replay player is `/missions/[id]` (`components/MissionReplay`).
 
 ## Backend Conventions
 

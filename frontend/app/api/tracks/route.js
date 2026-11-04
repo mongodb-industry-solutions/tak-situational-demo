@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
+import { backendUrl } from "@/lib/apiProxy";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
-
-export async function GET() {
+export async function GET(request) {
   try {
-    const res = await fetch(`${BACKEND_URL}/api/tracks`, { cache: "no-store" });
+    const res = await fetch(backendUrl("/api/tracks", request), { cache: "no-store" });
     if (!res.ok) {
       return NextResponse.json({ error: "Failed to fetch tracks" }, { status: res.status });
     }

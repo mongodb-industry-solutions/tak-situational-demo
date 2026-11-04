@@ -1,0 +1,230 @@
+"""Mission data access — the command-side recording/replay model.
+
+A *mission* is a named, time-bounded operation that the command dashboard runs.
+It is a MongoDB-only concept: ATAK devices have no idea a mission exists, so
+nothing here is synced to Ditto (see infra/k8s/mongodb/40-postinit-job.yaml).
+
+Two collections:
+
+  mission              — the definition (name/description/goal/status/…).
+  mission_track_sample — recorded PLI history. `track` holds only the *latest*
+                         position per device and is overwritten in place, so
+                         without this a mission's movement could never be
+                         replayed. The recorder (backend/recorder.py) appends
+                         one sample per track change while a mission is active.
+
+Everything else a mission "contains" (chat, markers, alerts, photos, AI turns)
+is *derived* rather than copied: those documents are append-only and carry a
+`b` epoch-millis timestamp, so a mission's slice is just a time window over the
+live collections. Copying them would duplicate the edge data and, worse, make a
+mission delete look like a real delete to the mesh.
+"""
+
+import time
+import uuid
+from datetime import UTC, datetime
+
+from db.mdb import db as _db
+
+MISSION = "mission"
+SAMPLE = "mission_track_sample"
+
+STATUS_ACTIVE = "active"
+STATUS_COMPLETED = "completed"
+
+_COMMAND_UID = "COMMAND-VEHICLE"
+
+# Actors are identified by the track document's `_id` — the CoT UID, which is
+# always present and unique per device. `d` (device UID) is carried alongside
+# for reference but is not guaranteed to be set on every PLI.
+_ACTOR_ID = "_id"
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _iso(ms: int | None) -> str | None:
+    if not ms:
+        return None
+    return datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+def _serialise(doc: dict) -> dict:
+    """Return a JSON-safe copy: string id plus ISO renderings of the ms times."""
+    doc = dict(doc)
+    doc["_id"] = str(doc["_id"])
+    for key in ("created_at_ms", "started_at_ms", "completed_at_ms"):
+        if key in doc:
+            doc[key.replace("_ms", "_at")] = _iso(doc.get(key))
+    return doc
+
+
+# ── Reads ──────────────────────────────────────────────────────────────────
+def active() -> dict | None:
+    """The single in-progress mission, or None.
+
+    There is at most one: the wizard only offers "start new" when nothing is
+    active, and the recorder watches exactly this document.
+    """
+    return _db.get_collection(MISSION).find_one({"status": STATUS_ACTIVE})
+
+
+def get(mission_id: str) -> dict | None:
+    return _db.get_collection(MISSION).find_one({"_id": mission_id})
+
+
+def list_missions(
+    status: str | None = None, favorite: bool | None = None
+) -> list[dict]:
+    """Missions, newest first, without their (potentially large) sample sets."""
+    query: dict = {}
+    if status:
+        query["status"] = status
+    if favorite is not None:
+        query["favorite"] = favorite
+    docs = list(_db.get_collection(MISSION).find(query, sort=[("started_at_ms", -1)]))
+    return [_serialise(d) for d in docs]
+
+
+def actors(mission_id: str) -> list[dict]:
+    """Devices that checked in during a mission, derived from its samples.
+
+    Grouping on read (rather than maintaining an array on the mission document)
+    keeps the recorder's hot path a single insert and avoids update races when
+    several devices report at once.
+    """
+    pipeline = [
+        {"$match": {"missionId": mission_id}},
+        {
+            "$group": {
+                "_id": "$uid",
+                "callsign": {"$last": "$e"},
+                "device_uid": {"$last": "$d"},
+                "cot_type": {"$last": "$w"},
+                "first_seen_ms": {"$min": "$b"},
+                "last_seen_ms": {"$max": "$b"},
+                "samples": {"$sum": 1},
+            }
+        },
+        {"$sort": {"first_seen_ms": 1}},
+    ]
+    return [
+        {
+            "uid": a["_id"],
+            "callsign": a.get("callsign") or "UNKNOWN",
+            "device_uid": a.get("device_uid"),
+            "cot_type": a.get("cot_type"),
+            "first_seen_ms": a.get("first_seen_ms"),
+            "first_seen_at": _iso(a.get("first_seen_ms")),
+            "last_seen_ms": a.get("last_seen_ms"),
+            "last_seen_at": _iso(a.get("last_seen_ms")),
+            "samples": a.get("samples", 0),
+        }
+        for a in _db.get_collection(SAMPLE).aggregate(pipeline)
+    ]
+
+
+def actor_uids(mission_id: str) -> list[str]:
+    return [a["uid"] for a in actors(mission_id)]
+
+
+def window(mission_id: str) -> tuple[int, int | None]:
+    """(start_ms, end_ms) for a mission; end is None while it is still active."""
+    doc = get(mission_id)
+    if not doc:
+        return (0, None)
+    return (doc.get("started_at_ms") or 0, doc.get("completed_at_ms"))
+
+
+def scoped(base: dict, mission_id: str) -> dict:
+    """Constrain an already-`_r`-filtered query to a mission's time window.
+
+    Used by the live read endpoints so the dashboard shows only what happened
+    during the mission the operator is looking at.
+    """
+    start, end = window(mission_id)
+    b: dict = {"$gte": start}
+    if end:
+        b["$lte"] = end
+    return {**base, "b": b}
+
+
+def samples(mission_id: str) -> list[dict]:
+    """Every recorded position for a mission, ordered by time — the replay feed."""
+    docs = _db.get_collection(SAMPLE).find({"missionId": mission_id}, sort=[("b", 1)])
+    return [
+        {
+            "uid": d.get("uid"),
+            "callsign": d.get("e"),
+            "device_uid": d.get("d"),
+            "b": d.get("b"),
+            "j": d.get("j"),
+            "l": d.get("l"),
+            "w": d.get("w"),
+            "o": d.get("o"),
+            "r1": d.get("r1"),
+            "r2": d.get("r2"),
+            "i": d.get("i"),
+            "h": d.get("h"),
+        }
+        for d in docs
+    ]
+
+
+# ── Writes ─────────────────────────────────────────────────────────────────
+def create(name: str, description: str, goal: str) -> dict:
+    """Start a new mission. Callers must ensure none is active (see routers)."""
+    now = _now_ms()
+    doc = {
+        "_id": str(uuid.uuid4()),
+        "name": name,
+        "description": description,
+        "goal": goal,
+        "status": STATUS_ACTIVE,
+        "favorite": False,
+        "created_by": _COMMAND_UID,
+        "created_at_ms": now,
+        "started_at_ms": now,
+        "completed_at_ms": None,
+        # One AI conversation per mission, so LEAFY-AI's answers stay with the
+        # operation they were given for — and are replayed with it.
+        "ai_session_id": f"mission-{uuid.uuid4()}",
+    }
+    _db.get_collection(MISSION).insert_one(doc)
+    return doc
+
+
+def complete(mission_id: str) -> bool:
+    """Close a mission. Returns False when it does not exist or is already closed."""
+    result = _db.get_collection(MISSION).update_one(
+        {"_id": mission_id, "status": STATUS_ACTIVE},
+        {"$set": {"status": STATUS_COMPLETED, "completed_at_ms": _now_ms()}},
+    )
+    return result.modified_count == 1
+
+
+def set_favorite(mission_id: str, favorite: bool) -> bool:
+    result = _db.get_collection(MISSION).update_one(
+        {"_id": mission_id}, {"$set": {"favorite": bool(favorite)}}
+    )
+    return result.matched_count == 1
+
+
+def delete(mission_id: str) -> bool:
+    """Delete a mission and everything it owns.
+
+    Deliberately scoped to mission-owned data: the definition, its recorded
+    samples, and its AI conversation. The synced collections (chat, mapitem,
+    alert, file) are NOT touched — they are shared edge data that predates the
+    mission, and removing them here would tombstone them out to every device
+    through the connector.
+    """
+    doc = get(mission_id)
+    if not doc:
+        return False
+    _db.get_collection(SAMPLE).delete_many({"missionId": mission_id})
+    if doc.get("ai_session_id"):
+        _db.get_collection("ai_sessions").delete_one({"_id": doc["ai_session_id"]})
+    _db.get_collection(MISSION).delete_one({"_id": mission_id})
+    return True

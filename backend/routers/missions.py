@@ -1,0 +1,162 @@
+"""Mission lifecycle API.
+
+Missions are the command dashboard's recording/replay unit: an operator starts
+one, devices join the mesh, and everything that happens is captured so it can
+be replayed afterwards. See db/missions.py for the model.
+
+Lifecycle rules enforced here:
+
+  • at most one ACTIVE mission, globally
+  • a COMPLETED mission is read-only — the write endpoints in the other routers
+    refuse to accept new data while none is active (see routers/chat.py etc.)
+  • an active mission cannot be loaded for replay, nor deleted
+"""
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from db import missions
+from db.mdb import db as _db
+
+router = APIRouter()
+
+_EVENT_COLLECTIONS = ("chat", "mapitem", "alert", "file")
+
+
+def _serialise(doc):
+    doc["_id"] = str(doc["_id"])
+    return doc
+
+
+def _detail(mission: dict) -> dict:
+    """A mission with its actors attached — the shape the UI mostly wants."""
+    out = missions._serialise(mission)
+    out["actors"] = missions.actors(mission["_id"])
+    return out
+
+
+# ── Create / read ──────────────────────────────────────────────────────────
+class CreateMissionRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    goal: str = Field(default="", max_length=2000)
+
+
+@router.post("/missions", status_code=201)
+async def create_mission(body: CreateMissionRequest):
+    """Start a new mission. 409s if one is already running."""
+    if missions.active():
+        raise HTTPException(
+            status_code=409,
+            detail="A mission is already active — complete it before starting another.",
+        )
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Mission name cannot be empty")
+    doc = missions.create(name, body.description.strip(), body.goal.strip())
+    return _detail(doc)
+
+
+@router.get("/missions/active")
+async def get_active_mission():
+    """The running mission, or null. Polled by the UI to drive the live view."""
+    mission = missions.active()
+    return _detail(mission) if mission else None
+
+
+@router.get("/missions")
+async def get_missions(status: str | None = None, favorite: bool | None = None):
+    """Mission list for the "load a past mission" picker. Newest first."""
+    if status and status not in (missions.STATUS_ACTIVE, missions.STATUS_COMPLETED):
+        raise HTTPException(status_code=400, detail="Unknown status filter")
+    return missions.list_missions(status=status, favorite=favorite)
+
+
+@router.get("/missions/{mission_id}")
+async def get_mission(mission_id: str):
+    mission = missions.get(mission_id)
+    if not mission:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    return _detail(mission)
+
+
+@router.get("/missions/{mission_id}/timeline")
+async def get_mission_timeline(mission_id: str):
+    """Everything needed to replay a mission: recorded positions plus the
+    chat/markers/alerts/photos/AI turns that fall inside its time window.
+
+    Returned in full rather than streamed — a demo mission is small, and the
+    player needs random access to the whole timeline to scrub.
+    """
+    mission = missions.get(mission_id)
+    if not mission:
+        raise HTTPException(status_code=404, detail="Mission not found")
+
+    start, end = missions.window(mission_id)
+    window: dict = {"$gte": start}
+    if end:
+        window["$lte"] = end
+
+    events: dict = {}
+    for name in _EVENT_COLLECTIONS:
+        docs = list(_db.get_collection(name).find({"b": window}, sort=[("b", 1)]))
+        events[name] = [_serialise(d) for d in docs]
+
+    ai: dict = {"session_id": mission.get("ai_session_id"), "messages": []}
+    if mission.get("ai_session_id"):
+        session = _db.get_collection("ai_sessions").find_one(
+            {"_id": mission["ai_session_id"]}
+        )
+        if session:
+            ai["messages"] = session.get("messages", [])
+
+    return {
+        "mission": missions._serialise(mission),
+        "actors": missions.actors(mission_id),
+        "samples": missions.samples(mission_id),
+        "events": events,
+        "ai": ai,
+        "started_at_ms": start,
+        "completed_at_ms": end,
+    }
+
+
+# ── Lifecycle ──────────────────────────────────────────────────────────────
+@router.post("/missions/{mission_id}/complete")
+async def complete_mission(mission_id: str):
+    """Close a mission. After this, the dashboard refuses new writes."""
+    mission = missions.get(mission_id)
+    if not mission:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    if not missions.complete(mission_id):
+        raise HTTPException(status_code=409, detail="Mission is not active")
+    return _detail(missions.get(mission_id))
+
+
+class FavoriteRequest(BaseModel):
+    favorite: bool
+
+
+@router.post("/missions/{mission_id}/favorite")
+async def set_favorite(mission_id: str, body: FavoriteRequest):
+    if not missions.set_favorite(mission_id, body.favorite):
+        raise HTTPException(status_code=404, detail="Mission not found")
+    return {"_id": mission_id, "favorite": bool(body.favorite)}
+
+
+@router.delete("/missions/{mission_id}")
+async def delete_mission(mission_id: str):
+    """Delete a mission and its records (samples + AI session).
+
+    An active mission must be completed first: deleting it would pull the
+    ground out from under the recorder mid-run.
+    """
+    mission = missions.get(mission_id)
+    if not mission:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    if mission.get("status") == missions.STATUS_ACTIVE:
+        raise HTTPException(
+            status_code=409, detail="Complete the mission before deleting it"
+        )
+    missions.delete(mission_id)
+    return {"deleted": True}

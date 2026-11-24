@@ -569,6 +569,6 @@ cat <<EOF
      Backend API docs: $(hl "http://backend.localtest.me/docs")
      kubectl:          $(hl "export KUBECONFIG=$KUBECONFIG")   ${C_GREY}(or: make kubeconfig)${C_RESET}
 
-  ${C_GREY}Smoke test:${C_RESET} ./scripts/verify.sh   ${C_GREY}Status:${C_RESET} make status   ${C_GREY}Tear down:${C_RESET} make reset
+  ${C_GREY}Smoke test:${C_RESET} make verify   ${C_GREY}Status:${C_RESET} make status   ${C_GREY}Tear down:${C_RESET} make reset
 
 EOF

@@ -212,6 +212,14 @@ APKs, and the ATAK CIV SDK checkout. **Never** move anything from there into
   generates. Pairing targets the Big Peer ingress on the non-privileged `:8000`,
   because some macOS/Docker setups reset inbound LAN connections to `:80`/`:443`.
   See `docs/RUN_LOCAL.md#pairing-an-atak-device`.
+- **Missions are new and not yet verified end-to-end.** The API, the write gate
+  and the replay player are built, lint/build clean, and the stack serves them —
+  but the full flow has not been run against a real device. The two things to
+  watch are the **recorder** (does `mission_track_sample` fill from a paired
+  device?) and the **wizard → live → complete → replay** walkthrough. Replay
+  with _moving_ units needs a real device; chat/markers replay without one. See
+  the Missions section above and
+  `docs/troubleshooting.md#missions`.
 - **Attachments are ephemeral locally** (Big Peer in-memory backend) — photo
   thumbnails are lost when the API pod restarts.
 - **`/simulate` + `routers/genymotion.py` are paused work** (Genymotion PaaS

@@ -419,6 +419,74 @@ OLLAMA_SKIP=1 make setup
 
 ---
 
+## Missions
+
+The dashboard is mission-scoped: it always shows exactly one mission — the live
+one, or a past one being replayed. Most surprises here are that rule working as
+intended. For the walkthrough see
+[`RUN_LOCAL.md`](RUN_LOCAL.md#running-a-mission).
+
+### The dashboard shows a mission wizard and no data
+
+Expected. With no mission running there is nothing to scope the panels to, so the
+wizard is the entry point. Start a mission, or load a past one.
+
+### "No active mission" when sending chat or placing a marker
+
+Expected, and the same reason: writes are only accepted while a mission is
+running. A **completed** mission is read-only by design — that is the point of
+completing one. Start a new mission to write again.
+
+### "A mission is already active" when starting one
+
+Only one mission can be active at a time. That is enforced in the database (a
+partial unique index on `mission.status`), not just by an API check, so two
+simultaneous starts cannot both win. Complete the running one first.
+
+### A past mission can't be opened
+
+Loading a past mission is disabled while one is active, so the dashboard never
+has to show two things at once. Complete the live mission, then open the past
+one.
+
+### Replay shows chat and markers, but the units never move
+
+The units come from `mission_track_sample`, written by the recorder tailing the
+**`track` change stream** — so it only holds data if a device was paired _and
+reporting during_ the mission. Chat, markers, alerts and photos are derived from
+the mission's time window over the live collections, which is why they replay
+with no device at all.
+
+Check whether the mission ever recorded any actors:
+
+```bash
+curl -s http://localhost/api/missions | head -c 400
+curl -s "http://localhost/api/missions/<id>/timeline" | head -c 400
+```
+
+An empty `actors` array means no device ever checked in — which is a pairing
+problem, not a missions one. See
+[`RUN_LOCAL.md`](RUN_LOCAL.md#pairing-an-atak-device).
+
+### The recorder recorded nothing, or has a gap
+
+The recorder is best-effort by design: a backend restart mid-mission, or a
+dropped change stream, leaves a gap in that device's track. Live positions are
+unaffected — only the replay is. The backend logs say which:
+
+```bash
+make logs          # look for "mission-recorder"
+```
+
+### Deleting a mission didn't remove its chat or markers
+
+Correct, and deliberate. A mission delete removes the mission, its recorded
+samples and its AI conversation. The synced collections (`chat`, `mapitem`,
+`alert`, `file`) are left alone: they are shared edge data, and tombstoning them
+would propagate real deletions out to every device through the connector.
+
+---
+
 ## Reference
 
 ### Where things live

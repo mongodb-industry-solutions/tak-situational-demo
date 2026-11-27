@@ -183,8 +183,23 @@ def samples(mission_id: str) -> list[dict]:
 
 
 # ── Writes ─────────────────────────────────────────────────────────────────
+def reset_tracks() -> int:
+    """Drop every device's last known position, so a new mission starts empty.
+
+    `track` holds only the latest position per device and is overwritten in place
+    on every report, so a device that went quiet keeps its final fix forever. The
+    recorder seeds a mission from whatever is in `track`, which would otherwise
+    carry the previous mission's devices into the new one. Clearing it means a
+    device reappears only when it checks in again. This is dashboard state, not a
+    synced delete — the next position report recreates the document.
+    """
+    result = _db.get_collection("track").delete_many({})
+    return result.deleted_count
+
+
 def create(name: str, description: str, goal: str) -> dict:
     """Start a new mission. Callers must ensure none is active (see routers)."""
+    reset_tracks()
     now = _now_ms()
     doc = {
         "_id": str(uuid.uuid4()),

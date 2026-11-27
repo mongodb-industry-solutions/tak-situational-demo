@@ -55,7 +55,7 @@ function ensurePlayer() {
 const STATUS = {
   idle: { color: palette.gray.base, label: "IDLE" },
   starting: { color: "#facc15", label: "STARTING…" },
-  booting: { color: "#facc15", label: "BOOTING ATAK…" },
+  booting: { color: "#facc15", label: "DEVICE BOOTING…" },
   connecting: { color: "#facc15", label: "CONNECTING…" },
   active: { color: "#22c55e", label: "ACTIVE" },
   stopping: { color: "#f97316", label: "STOPPING…" },
@@ -426,7 +426,7 @@ export default function GenymotionEmulator({
               </span>
               {status === "booting" && (
                 <span style={{ color: palette.gray.base, fontFamily: "monospace", fontSize: 10 }}>
-                  first boot from the recipe takes ~1–2 min
+                  the instance is still booting — the screen connects once it answers
                 </span>
               )}
               {msg && (

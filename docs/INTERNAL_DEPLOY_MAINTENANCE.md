@@ -177,9 +177,11 @@ it to the shared bucket and let the backend stream it via `/api/ditto/qr`:
 s3://industry-solutions-demos/industry/mobile/tak-situational-demo/ditto_identity_qr.png
 ```
 
-Staging's role (`tak-situational-demo-irsa`, account `275662791714`) needs
-`s3:GetObject` on `arn:aws:s3:::industry-solutions-demos/industry/mobile/*`.
-Production still uses `kanopy-prod-cicd-irsa`, which already has it.
+Staging's role (`tak-situational-demo-irsa`, account `275662791714`) does not
+have `s3:GetObject` on `arn:aws:s3:::industry-solutions-demos/industry/mobile/*`,
+so the mesh-join QR 503s on the deploy until that is added. Its reports policy
+covers only the `reports/` prefix. Production still uses `kanopy-prod-cicd-irsa`,
+which can read the QR.
 
 > Self-hosted runs don't need this at all — the backend generates the QR
 > in-process from the Big Peer values. The S3 path is only taken when

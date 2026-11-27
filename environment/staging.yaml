@@ -107,9 +107,8 @@ sidecarContainers:
       - name: S3_ASSET_REGION
         value: us-east-1
       # Mission reports. The bucket is the shared demos bucket; reports live
-      # under their own prefix. Needs s3:PutObject and s3:GetObject on that
-      # prefix, which the role does not have yet — until it does, the report
-      # endpoints answer 503 and the button reports itself unavailable.
+      # under their own prefix. The role's tak-situational-demo-reports policy
+      # grants s3:PutObject, s3:GetObject and s3:DeleteObject on that prefix.
       - name: REPORT_S3_BUCKET
         value: industry-solutions-demos
       - name: REPORT_S3_PREFIX

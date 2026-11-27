@@ -24,6 +24,12 @@ model, deployment, external dependencies — rather than every commit.
   app's service account. Staging now references it instead of the shared
   `kanopy-staging-cicd-irsa` role. See
   [ADR 0001](docs/adr/0001-genymotion-instance-lifecycle.md).
+- The role can read and write mission reports. A separate policy,
+  `tak-situational-demo-reports`, grants `s3:PutObject`, `s3:GetObject` and
+  `s3:DeleteObject` on
+  `arn:aws:s3:::industry-solutions-demos/industry/mobile/tak-situational-demo/reports/*`
+  and nothing else. It does not cover the mesh-join QR, which still needs
+  `s3:GetObject` on the wider prefix.
 - A development run, `make dev-up`, that runs the same Docker images the deploy
   builds but pointed at the cloud services. It is for testing a change before
   deploying and is documented in `docs/INTERNAL_DEPLOY_MAINTENANCE.md`, separate

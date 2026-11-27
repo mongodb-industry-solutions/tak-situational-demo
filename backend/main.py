@@ -57,6 +57,9 @@ async def _enforce_mission_limits() -> None:
             continue
         if reason:
             log.info("mission auto-completed: %s", reason)
+            # The browser may already be closed, so it cannot stop the devices.
+            # Same power-off the Complete button triggers.
+            genymotion.stop_managed()
 
 
 app = FastAPI(title="TAK Situational Demo", lifespan=lifespan)

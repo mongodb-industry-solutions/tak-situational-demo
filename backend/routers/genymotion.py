@@ -122,6 +122,22 @@ def _instance_state(instance_id: str) -> str:
     return instances[0].get("State", {}).get("Name", "unknown")
 
 
+def stop_managed() -> None:
+    """Power off every device this deployment manages.
+
+    Best-effort: a device without an instance id is assumed always-on and left
+    alone, and a failure to reach AWS is logged rather than raised. Called when a
+    mission ends, which must succeed even if the instances cannot be stopped.
+    """
+    for label, device in DEVICES.items():
+        if not device.get("instance_id"):
+            continue
+        try:
+            _transition(device["instance_id"], "stop_instances")
+        except HTTPException as exc:
+            logger.warning("could not stop %s: %s", label, exc.detail)
+
+
 def _transition(instance_id: str, action: str) -> None:
     """Start or stop an instance, surfacing AWS errors as a 503."""
     client, boto_core_error = _ec2()

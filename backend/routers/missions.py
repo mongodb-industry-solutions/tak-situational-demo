@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 import storage
 from db import missions
 from db.mdb import db as _db
+from routers import genymotion
 
 router = APIRouter()
 
@@ -151,6 +152,10 @@ async def complete_mission(mission_id: str):
         raise HTTPException(status_code=404, detail="Mission not found")
     if not missions.complete(mission_id):
         raise HTTPException(status_code=409, detail="Mission is not active")
+    # A simulated mission's instances cost money while they run, and the presenter
+    # may never hit Stop. Power them off here so ending the mission ends the bill.
+    if mission.get("mode") == missions.MODE_SIMULATED:
+        genymotion.stop_managed()
     return _detail(missions.get(mission_id))
 
 

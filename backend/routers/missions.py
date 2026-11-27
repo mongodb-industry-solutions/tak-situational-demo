@@ -13,8 +13,10 @@ Lifecycle rules enforced here:
 """
 
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
+import storage
 from db import missions
 from db.mdb import db as _db
 
@@ -161,6 +163,39 @@ async def set_favorite(mission_id: str, body: FavoriteRequest):
     if not missions.set_favorite(mission_id, body.favorite):
         raise HTTPException(status_code=404, detail="Mission not found")
     return {"_id": mission_id, "favorite": bool(body.favorite)}
+
+
+@router.get("/missions/{mission_id}/report")
+async def mission_report(mission_id: str):
+    """The mission's PDF report. Generated on the first request and stored; every
+    later request returns that same copy.
+
+    Only a completed mission has a fixed record to report on, so a live one is
+    refused rather than producing a document that would be stale a minute later.
+    """
+    if not storage.enabled():
+        raise HTTPException(status_code=503, detail="No report storage configured")
+    mission = missions.get(mission_id)
+    if not mission:
+        raise HTTPException(status_code=404, detail="Mission not found")
+    if mission.get("status") != missions.STATUS_COMPLETED:
+        raise HTTPException(
+            status_code=409, detail="Complete the mission before generating a report"
+        )
+    import reports
+
+    try:
+        data = reports.get_or_create(mission)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Report storage failed: {exc}"
+        ) from exc
+    filename = f"{mission.get('name', 'mission')}.pdf".replace(" ", "-")
+    return Response(
+        content=data,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.delete("/missions/{mission_id}")

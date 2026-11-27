@@ -90,6 +90,15 @@ sidecarContainers:
         value: industry/mobile/tak-situational-demo/ditto_identity_qr.png
       - name: S3_ASSET_REGION
         value: us-east-1
+      # Mission reports, under their own prefix in the shared demos bucket. The
+      # prod role needs s3:PutObject and s3:GetObject on that prefix before this
+      # works; until then the endpoints answer 503.
+      - name: REPORT_S3_BUCKET
+        value: industry-solutions-demos
+      - name: REPORT_S3_PREFIX
+        value: industry/mobile/tak-situational-demo/reports
+      - name: REPORT_S3_REGION
+        value: us-east-1
 
 serviceAccount:
   enabled: true

@@ -106,6 +106,16 @@ sidecarContainers:
         value: industry/mobile/tak-situational-demo/ditto_identity_qr.png
       - name: S3_ASSET_REGION
         value: us-east-1
+      # Mission reports. The bucket is the shared demos bucket; reports live
+      # under their own prefix. Needs s3:PutObject and s3:GetObject on that
+      # prefix, which the role does not have yet — until it does, the report
+      # endpoints answer 503 and the button reports itself unavailable.
+      - name: REPORT_S3_BUCKET
+        value: industry-solutions-demos
+      - name: REPORT_S3_PREFIX
+        value: industry/mobile/tak-situational-demo/reports
+      - name: REPORT_S3_REGION
+        value: us-east-1
 
 ## AWS IRSA
 # A role dedicated to this app, assumable only by its own service account

@@ -20,6 +20,7 @@ live collections. Copying them would duplicate the edge data and, worse, make a
 mission delete look like a real delete to the mesh.
 """
 
+import logging
 import os
 import time
 import uuid
@@ -314,6 +315,16 @@ def delete(mission_id: str) -> bool:
     doc = get(mission_id)
     if not doc:
         return False
+    # The report lives in object storage, not here. Best-effort: a missing store
+    # must not block deleting the mission itself.
+    try:
+        import reports
+
+        reports.delete(doc)
+    except Exception:
+        logging.getLogger("missions").warning(
+            "could not delete report for %s", mission_id, exc_info=True
+        )
     _db.get_collection(SAMPLE).delete_many({"missionId": mission_id})
     if doc.get("ai_session_id"):
         _db.get_collection("ai_sessions").delete_one({"_id": doc["ai_session_id"]})

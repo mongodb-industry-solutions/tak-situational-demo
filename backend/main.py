@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 load_dotenv()
 
 import recorder
+import storage
 from db import missions as missions_db
 from routers import (
     alerts,
@@ -112,6 +113,9 @@ async def api_features():
         # Which emulated devices exist (e.g. ["alpha"]). The Simulate view
         # renders only these rather than assuming both ALPHA and BRAVO.
         "simulateDevices": devices,
+        # Mission reports. False when no object store is configured, so the
+        # button is hidden rather than failing on every click.
+        "reports": storage.enabled(),
         # True when a Ditto identity can be produced for ATAK pairing — either a
         # self-hosted Big Peer or the cloud QR asset in S3. Uses the same check
         # as the endpoints that serve it, so a partial self-hosted config (e.g.

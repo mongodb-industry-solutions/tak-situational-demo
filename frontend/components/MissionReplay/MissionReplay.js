@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { palette } from "@leafygreen-ui/palette";
 import AiChatPanel from "@/components/AiChatPanel/AiChatPanel";
+import { useFeatures } from "@/lib/hooks/useFeatures";
 import { useMissionReplay, REPLAY_SPEEDS } from "./useMissionReplay";
 import { formatClock, formatDateTime, formatDuration, formatOffset } from "@/lib/missionFormat";
 
@@ -76,6 +77,9 @@ function ControlButton({ children, ...props }) {
 
 export default function MissionReplay({ missionId }) {
   const r = useMissionReplay(missionId);
+  // Hidden where no object store is configured, rather than offering a download
+  // that can only fail.
+  const reportsEnabled = useFeatures()?.reports === true;
 
   if (r.error) {
     return (
@@ -147,9 +151,19 @@ export default function MissionReplay({ missionId }) {
           <span style={{ ...MONO, color: palette.gray.base }}>
             {formatDateTime(r.start)} · {formatDuration(r.start, r.end)}
           </span>
-          <Link href="/missions" style={{ color: "#22c55e", fontFamily: "monospace", fontSize: 12, textDecoration: "none", marginLeft: "auto" }}>
-            ← All missions
-          </Link>
+          <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 14 }}>
+            {reportsEnabled && (
+              <a
+                href={`/api/missions/${missionId}/report`}
+                style={{ color: palette.gray.light1, fontFamily: "monospace", fontSize: 12, textDecoration: "none", border: `1px solid ${palette.gray.dark1}`, borderRadius: 4, padding: "3px 8px" }}
+              >
+                ↓ Report
+              </a>
+            )}
+            <Link href="/missions" style={{ color: "#22c55e", fontFamily: "monospace", fontSize: 12, textDecoration: "none" }}>
+              ← All missions
+            </Link>
+          </span>
         </div>
 
         {mission.goal && (

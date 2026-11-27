@@ -1,0 +1,80 @@
+# SeaweedFS — a local stand-in for S3, used for mission reports.
+#
+# The deployed path stores a generated report in AWS S3. The local stack has no
+# AWS account, so it runs an S3-compatible gateway instead and the backend talks
+# to both through the same client. Only the endpoint and credentials differ.
+#
+# Single process, no replication. Fine for a demo; a report is generated once and
+# read back, so durability beyond the pod's disk is not the point.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: seaweedfs-s3-config
+  namespace: tak
+data:
+  s3.json: |
+    {
+      "identities": [
+        {
+          "name": "tak",
+          "credentials": [{ "accessKey": "tak", "secretKey": "taklocal" }],
+          "actions": ["Admin", "Read", "Write", "List"]
+        }
+      ]
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: seaweedfs
+  namespace: tak
+  labels:
+    app: seaweedfs
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: seaweedfs
+  template:
+    metadata:
+      labels:
+        app: seaweedfs
+    spec:
+      containers:
+        - name: seaweedfs
+          image: chrislusf/seaweedfs:3.80
+          args: ["server", "-s3", "-s3.config=/etc/seaweedfs/s3.json", "-s3.port=8333", "-dir=/data"]
+          ports:
+            - name: s3
+              containerPort: 8333
+          volumeMounts:
+            - name: config
+              mountPath: /etc/seaweedfs
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /status
+              port: s3
+            initialDelaySeconds: 3
+            periodSeconds: 5
+      volumes:
+        - name: config
+          configMap:
+            name: seaweedfs-s3-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: seaweedfs
+  namespace: tak
+spec:
+  selector:
+    app: seaweedfs
+  ports:
+    - name: s3
+      port: 8333
+      targetPort: s3

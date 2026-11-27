@@ -446,6 +446,11 @@ kubectl -n "$NS_APP" create secret generic tak-ditto \
 ok "wrote tak-ditto ($NS_APP)"
 
 # ===========================================================================
+step "SeaweedFS (local S3 gateway for mission reports)"
+kubectl apply -f infra/k8s/seaweedfs/seaweedfs.yaml >/dev/null
+ok "SeaweedFS applied"
+
+# ===========================================================================
 step "Ollama (in-cluster LLM for the AI panel)"
 if [ "${OLLAMA_SKIP:-0}" = "1" ]; then
   warn "OLLAMA_SKIP=1 — skipping Ollama; the AI panel will be hidden"

@@ -67,6 +67,15 @@ env:
   # emulation). Off locally; enabled on Kanopy via environment/*.yaml.
   ENABLE_SIMULATE: "false"
 
+  # ── Mission reports ───────────────────────────────────────────────────
+  # The in-cluster SeaweedFS gateway stands in for S3. The deployed path sets
+  # only the bucket and uses the pod's role instead of these static keys.
+  REPORT_S3_BUCKET: tak-reports
+  REPORT_S3_ENDPOINT: http://seaweedfs:8333
+  REPORT_S3_ACCESS_KEY: tak
+  REPORT_S3_SECRET_KEY: taklocal
+  REPORT_S3_REGION: us-east-1
+
 envSecrets:
   MONGODB_URI: tak-mongodb-uri
   DITTO_URL_EP: tak-ditto

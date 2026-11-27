@@ -122,6 +122,22 @@ def _instance_state(instance_id: str) -> str:
     return instances[0].get("State", {}).get("Name", "unknown")
 
 
+def stopped_managed() -> tuple[bool, str | None]:
+    """Whether every managed instance is powered off.
+
+    A simulated mission may only start from a stopped fleet, so a presenter can
+    never walk into one that is already running from a previous session. Returns
+    the label of the first one that is not stopped. A device with no instance id
+    is assumed always-on and is not checked.
+    """
+    for label, device in DEVICES.items():
+        if not device.get("instance_id"):
+            continue
+        if _instance_state(device["instance_id"]) != "stopped":
+            return False, label
+    return True, None
+
+
 def stop_managed() -> None:
     """Power off every device this deployment manages.
 

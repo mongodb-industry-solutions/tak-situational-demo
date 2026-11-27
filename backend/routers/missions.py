@@ -61,6 +61,20 @@ async def create_mission(body: CreateMissionRequest):
         raise HTTPException(status_code=400, detail="Mission name cannot be empty")
     if body.mode not in missions.MODES:
         raise HTTPException(status_code=400, detail="Unknown mission mode")
+    # A simulated mission boots the instances itself, so they must be stopped
+    # first. Otherwise it would attach to whatever a previous session left running.
+    if body.mode == missions.MODE_SIMULATED:
+        try:
+            stopped, label = genymotion.stopped_managed()
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=503, detail=f"Could not check the devices: {exc.detail}"
+            ) from exc
+        if not stopped:
+            raise HTTPException(
+                status_code=409,
+                detail=f"The simulated devices must be stopped before a mission starts ({label} is still running).",
+            )
     doc = missions.create(
         name, body.description.strip(), body.goal.strip(), mode=body.mode
     )

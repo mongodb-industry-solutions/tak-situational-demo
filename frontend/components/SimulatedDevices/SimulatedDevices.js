@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import GpsControl, { GPS_PRESETS } from "@/components/GpsControl/GpsControl";
 import { useFeatures } from "@/lib/hooks/useFeatures";
 import { palette } from "@leafygreen-ui/palette";
@@ -46,6 +46,11 @@ function DeviceSkeleton() {
 export default function SimulatedDevices({ origin = null }) {
   const [renderers, setRenderers] = useState({});
   const [startSignal, setStartSignal] = useState(0);
+  // A simulated mission boots its devices itself — there is no separate start
+  // step. Once, on mount: a reload must not restart them.
+  useEffect(() => {
+    setStartSignal(1);
+  }, []);
   // One pattern for both devices, and each device's live position so "approach
   // nearest" and the location swap have something to work with.
   const [pattern, setPattern] = useState("wander");
@@ -96,17 +101,6 @@ export default function SimulatedDevices({ origin = null }) {
         }}
       >
         ⇄ SWAP LOCATIONS
-      </button>
-
-      <button
-        onClick={() => setStartSignal((s) => s + 1)}
-        style={{
-          backgroundColor: "#166534", border: "1px solid #22c55e", borderRadius: 6, color: palette.white,
-          fontFamily: "monospace", fontSize: 13, fontWeight: 700, padding: "8px 12px", cursor: "pointer",
-          letterSpacing: "0.05em", flexShrink: 0,
-        }}
-      >
-        ▶ START SIMULATION
       </button>
 
       {devices.map((d) => {

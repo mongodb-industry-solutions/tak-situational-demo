@@ -56,7 +56,8 @@ _SYSTEM = (
     "Be terse and precise. Use military brevity. Answer in 2–4 sentences max unless a full list is needed.\n"
     "Plain text only — no markdown. No asterisks, no bold, no bullet points with *, no headers.\n"
     "When asked for a SITREP: report all active (non-stale) nodes with their positions, then any recent alerts or chat.\n"
-    "When asked about proximity or distance: use the lat/lon coordinates from get_nodes to estimate distances."
+    "When asked about proximity or distance: use the lat/lon coordinates from get_nodes to estimate distances.\n"
+    "When asked to find, show, or go to a moment — the first alert, the last message, when a marker was placed — call find_moment and let its result stand. Never invent a timestamp."
 )
 
 # Canonical tool definitions, in Anthropic's shape. _openai_tools() converts
@@ -107,7 +108,49 @@ _TOOLS: list[dict] = [
         ),
         "input_schema": {"type": "object", "properties": {}, "required": []},
     },
+    {
+        "name": "find_moment",
+        "description": (
+            "Find a specific moment in the mission so the replay can jump to it. "
+            "Returns the timestamp in milliseconds. Call this whenever the operator "
+            "asks to go to, find, or show when something happened — the first alert, "
+            "the last chat message, a marker being placed. Do not guess a time."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["alert", "chat", "marker", "photo"],
+                    "description": "What kind of event to look for.",
+                },
+                "which": {
+                    "type": "string",
+                    "enum": ["first", "last"],
+                    "description": "The earliest or the latest match. Defaults to first.",
+                },
+                "callsign": {
+                    "type": "string",
+                    "description": "Limit to one unit. Omit to search every unit.",
+                },
+                "match": {
+                    "type": "string",
+                    "description": "Optional text that must appear in the event.",
+                },
+            },
+            "required": ["kind"],
+        },
+    },
 ]
+
+# find_moment's `kind` onto the collection that holds those events, and the field
+# a text match applies to.
+_MOMENT_COLLECTIONS = {
+    "alert": ("alert", "w"),
+    "chat": ("chat", "msg"),
+    "marker": ("mapitem", "c"),
+    "photo": ("file", "c"),
+}
 
 
 def _openai_tools() -> list[dict]:
@@ -224,6 +267,9 @@ def _execute_tool(
             ]
         )
 
+    if name == "find_moment":
+        return json.dumps(_find_moment(inputs, callsigns, mission_id))
+
     if name == "get_alerts":
         docs = list(
             _db.get_collection("alert").find(
@@ -247,6 +293,46 @@ def _execute_tool(
         )
 
     return json.dumps({"error": f"Unknown tool: {name}"})
+
+
+def _find_moment(
+    inputs: dict, callsigns: list[str] | None, mission_id: str | None
+) -> dict:
+    """The timestamp of one event, for the replay player to seek to.
+
+    Deterministic on purpose: the events are already timestamped and typed, so a
+    filter answers "the first alarm" exactly. A model guessing a time would land
+    the player in the wrong place.
+    """
+    kind = inputs.get("kind")
+    if kind not in _MOMENT_COLLECTIONS:
+        return {"error": f"unknown kind: {kind}"}
+    collection, text_field = _MOMENT_COLLECTIONS[kind]
+
+    query: dict = {"_r": False}
+    if kind == "alert":
+        query["w"] = {"$ne": "b-a-o-can"}
+    wanted = inputs.get("callsign")
+    scope = [wanted] if wanted else callsigns
+    query = _mission_scope(_scoped(query, scope), mission_id)
+
+    match = (inputs.get("match") or "").strip()
+    if match:
+        query[text_field] = {"$regex": match, "$options": "i"}
+
+    which = inputs.get("which", "first")
+    doc = _db.get_collection(collection).find_one(
+        query, sort=[("b", 1 if which == "first" else -1)]
+    )
+    if not doc or doc.get("b") is None:
+        return {"found": False, "kind": kind}
+    return {
+        "found": True,
+        "t": doc.get("b"),
+        "kind": kind,
+        "callsign": doc.get("e") or doc.get("c") or "UNKNOWN",
+        "label": doc.get(text_field) or kind,
+    }
 
 
 def _load_history(session_id: str) -> list[dict]:
@@ -308,9 +394,12 @@ def _run_agent_anthropic(
     user_msg: str,
     callsigns: list[str] | None = None,
     mission_id: str | None = None,
-) -> str:
+) -> tuple[str, dict | None]:
     client = _get_anthropic_client()
     messages: list[dict] = history + [{"role": "user", "content": user_msg}]
+    # The last moment a tool found. The replay player seeks to it; the model
+    # still writes the reply itself.
+    moment: dict | None = None
 
     for _ in range(10):  # cap tool-call rounds
         response = client.messages.create(
@@ -324,27 +413,25 @@ def _run_agent_anthropic(
         if response.stop_reason == "end_turn":
             for block in response.content:
                 if block.type == "text":
-                    return block.text
-            return "(No response)"
+                    return block.text, moment
+            return "(No response)", moment
 
         if response.stop_reason == "tool_use":
             messages.append({"role": "assistant", "content": response.content})
-            tool_results = [
-                {
-                    "type": "tool_result",
-                    "tool_use_id": block.id,
-                    "content": _execute_tool(
-                        block.name, block.input, callsigns, mission_id
-                    ),
-                }
-                for block in response.content
-                if block.type == "tool_use"
-            ]
+            tool_results = []
+            for block in response.content:
+                if block.type != "tool_use":
+                    continue
+                content = _execute_tool(block.name, block.input, callsigns, mission_id)
+                moment = _note_moment(block.name, content) or moment
+                tool_results.append(
+                    {"type": "tool_result", "tool_use_id": block.id, "content": content}
+                )
             messages.append({"role": "user", "content": tool_results})
         else:
             break
 
-    return "(Agent did not complete)"
+    return "(Agent did not complete)", moment
 
 
 # ── Ollama agent (local / self-hosted) ─────────────────────────────────────
@@ -353,7 +440,7 @@ def _run_agent_ollama(
     user_msg: str,
     callsigns: list[str] | None = None,
     mission_id: str | None = None,
-) -> str:
+) -> tuple[str, dict | None]:
     """Drive Ollama's native /api/chat endpoint, which supports tool calling.
 
     Uses httpx directly rather than pulling in the OpenAI SDK — httpx is already
@@ -364,6 +451,7 @@ def _run_agent_ollama(
     messages: list[dict] = [{"role": "system", "content": _system_prompt(callsigns)}]
     messages += history
     messages.append({"role": "user", "content": user_msg})
+    moment: dict | None = None
 
     url = f"{_OLLAMA_BASE_URL}/api/chat"
 
@@ -392,7 +480,7 @@ def _run_agent_ollama(
 
             tool_calls = message.get("tool_calls") or []
             if not tool_calls:
-                return (message.get("content") or "").strip() or "(No response)"
+                return (message.get("content") or "").strip() or "(No response)", moment
 
             # Echo the assistant's tool-call turn back before the results, so
             # the model can correlate them.
@@ -411,15 +499,24 @@ def _run_agent_ollama(
                 else:
                     args = raw_args or {}
 
-                messages.append(
-                    {
-                        "role": "tool",
-                        "name": name,
-                        "content": _execute_tool(name, args, callsigns, mission_id),
-                    }
-                )
+                content = _execute_tool(name, args, callsigns, mission_id)
+                moment = _note_moment(name, content) or moment
+                messages.append({"role": "tool", "name": name, "content": content})
 
-    return "(Agent did not complete)"
+    return "(Agent did not complete)", moment
+
+
+def _note_moment(name: str, content: str) -> dict | None:
+    """Pull a seekable moment out of a find_moment result, if it found one."""
+    if name != "find_moment":
+        return None
+    try:
+        found = json.loads(content)
+    except json.JSONDecodeError:
+        return None
+    if not found.get("found") or found.get("t") is None:
+        return None
+    return {"t": found["t"], "label": found.get("label"), "kind": found.get("kind")}
 
 
 def _system_prompt(callsigns: list[str] | None) -> str:
@@ -446,7 +543,7 @@ def _run_agent(
     user_msg: str,
     callsigns: list[str] | None = None,
     mission_id: str | None = None,
-) -> str:
+) -> tuple[str, dict | None]:
     if _PROVIDER == "ollama":
         return _run_agent_ollama(history, user_msg, callsigns, mission_id)
     return _run_agent_anthropic(history, user_msg, callsigns, mission_id)
@@ -461,6 +558,9 @@ class AskRequest(BaseModel):
     callsigns: (
         list[Annotated[str, StringConstraints(min_length=1, max_length=128)]] | None
     ) = Field(default=None, max_length=50)
+    # Set by the replay view, which has no active mission. Omitted, the agent
+    # runs against the live one.
+    mission_id: str | None = Field(default=None, max_length=64)
 
 
 def _model_present(models: list[str], wanted: str) -> bool:
@@ -533,16 +633,21 @@ def ask_atlas(body: AskRequest):
             detail="No LLM backend configured (set OLLAMA_BASE_URL or LLM_API_KEY)",
         )
 
-    # The AI panel is part of the mission. It runs only against the active
-    # mission, and its conversation is stored under that mission's own session
-    # id so the turns can be replayed alongside everything else. (The client no
-    # longer chooses the session — body.session_id is accepted and ignored.)
-    mission = missions.active()
-    if not mission:
-        raise HTTPException(
-            status_code=409,
-            detail="No active mission — start or join one before using LEAFY-AI.",
-        )
+    # The AI panel is part of the mission. Against the live one it refuses to run
+    # unless a mission is active; the replay view names its mission instead, and
+    # that one is read-only by definition. Either way the conversation is stored
+    # under the mission's own session id.
+    if body.mission_id:
+        mission = missions.get(body.mission_id)
+        if not mission:
+            raise HTTPException(status_code=404, detail="Mission not found")
+    else:
+        mission = missions.active()
+        if not mission:
+            raise HTTPException(
+                status_code=409,
+                detail="No active mission — start or join one before using LEAFY-AI.",
+            )
 
     msg = body.msg.strip()
     if not msg:
@@ -552,9 +657,11 @@ def ask_atlas(body: AskRequest):
     history = _load_history(session_id)
 
     try:
-        reply = _run_agent(history, msg, body.callsigns, mission["_id"])
+        reply, moment = _run_agent(history, msg, body.callsigns, mission["_id"])
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"AI agent error: {exc}") from exc
 
     _save_exchange(session_id, msg, reply)
-    return {"reply": reply, "session_id": session_id}
+    # `moment` is only meaningful to a replay, which seeks its player to it. The
+    # live view ignores it.
+    return {"reply": reply, "session_id": session_id, "moment": moment}

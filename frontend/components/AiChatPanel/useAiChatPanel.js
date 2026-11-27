@@ -15,8 +15,11 @@ const UNREACHABLE_RETRY_MS = 10000;
 // The conversation itself belongs to the mission: the backend stores it under
 // the mission's own session id, and this hook clears the transcript when the
 // mission changes so one operation's history never bleeds into the next.
-export function useAiChatPanel(callsigns = null) {
-  const missionId = useMissionScopeId();
+export function useAiChatPanel(callsigns = null, { missionId: missionIdOverride = null, onMoment = null } = {}) {
+  const scopeId = useMissionScopeId();
+  // The replay view names its mission, because there is no active one. Everywhere
+  // else the panel follows whatever mission is live.
+  const missionId = missionIdOverride ?? scopeId;
   const [messages, setMessages] = useState([]);
   const [thinking, setThinking] = useState(false);
   const [draft, setDraft] = useState("");
@@ -104,6 +107,7 @@ export function useAiChatPanel(callsigns = null) {
         body: JSON.stringify({
           msg,
           ...(scopeKey ? { callsigns: scopeKey.split(",") } : {}),
+          ...(missionIdOverride ? { mission_id: missionIdOverride } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -116,6 +120,9 @@ export function useAiChatPanel(callsigns = null) {
         ...prev,
         { id: `a-${Date.now()}`, role: "ai", text: data.reply, ts: Date.now() },
       ]);
+      // A replay question that names a moment seeks the player there. The live
+      // view passes no handler, so this is a no-op for it.
+      if (data.moment?.t != null) onMoment?.(data.moment);
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -129,7 +136,7 @@ export function useAiChatPanel(callsigns = null) {
     } finally {
       setThinking(false);
     }
-  }, [draft, thinking, canSend, scopeKey]);
+  }, [draft, thinking, canSend, scopeKey, missionIdOverride, onMoment]);
 
   return { messages, thinking, draft, setDraft, sendMessage, bottomRef, status, canSend };
 }

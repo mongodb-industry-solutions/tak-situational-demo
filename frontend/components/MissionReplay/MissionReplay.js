@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { palette } from "@leafygreen-ui/palette";
+import AiChatPanel from "@/components/AiChatPanel/AiChatPanel";
 import { useMissionReplay, REPLAY_SPEEDS } from "./useMissionReplay";
 import { formatClock, formatDateTime, formatDuration, formatOffset } from "@/lib/missionFormat";
 
@@ -253,7 +254,11 @@ export default function MissionReplay({ missionId }) {
             />
           </div>
 
-          <div style={{ height: 180, flexShrink: 0, ...PANEL }}>
+          {/* Asks about the mission and can jump the player to the moment it
+              names — "find the first alarm" seeks the clock to that alert. */}
+          <AiChatPanel missionId={missionId} onMoment={(moment) => r.seek(moment.t)} />
+
+          <div style={{ height: 140, flexShrink: 0, ...PANEL }}>
             <div style={PANEL_HEADER}>
               <span>SYSTEM AI — RECORDED</span>
               <Count n={frame.ai.length} />

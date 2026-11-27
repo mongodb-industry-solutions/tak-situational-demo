@@ -1,6 +1,6 @@
 .PHONY: setup verify reset soft-reset status logs logs-ditto logs-connector \
-        logs-mongodb pair rebuild models kubeconfig install_uv uv_init uv_sync \
-        uv_update lint
+        logs-mongodb pair rebuild models kubeconfig dev-up dev-logs dev-down \
+        install_uv uv_init uv_sync uv_update lint
 
 # The local stack runs on a kind (Kubernetes-in-Docker) cluster — see scripts/.
 # Cloud/Kanopy deployment is internal-only; see docs/INTERNAL_DEPLOY_MAINTENANCE.md.
@@ -68,6 +68,23 @@ pair:
 ## Print the export line for driving this cluster with kubectl by hand.
 kubeconfig:
 	@echo "export KUBECONFIG=$(KIND_KUBECONFIG)"
+
+## Run the deployed images locally, against the cloud services. For testing a
+## change before it is deployed — not the self-hosted path, which is `make setup`.
+## Needs backend/.env (see backend/.env.example) and a configured AWS profile.
+## See docs/INTERNAL_DEPLOY_MAINTENANCE.md.
+dev-up:
+	@test -f backend/.env || { echo "missing backend/.env — copy backend/.env.example and fill it in"; exit 1; }
+	docker compose --profile development up --build --detach
+	@echo "development run is up at http://localhost:3000 — 'make dev-logs' to follow, 'make dev-down' to stop"
+
+## Follow the development run logs.
+dev-logs:
+	docker compose --profile development logs --follow
+
+## Stop the development run.
+dev-down:
+	docker compose --profile development down
 
 ## Rebuild both images, load them into kind and restart the deployments.
 ## Use this after a code change instead of a full `make setup`.

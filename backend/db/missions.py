@@ -32,6 +32,13 @@ SAMPLE = "mission_track_sample"
 STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
 
+# How the mission's actors are driven. Chosen once, at start, and never changed:
+# the devices are already paired by the time it matters. `simulated` renders the
+# split view with the emulated device screens; `real` keeps the plain dashboard.
+MODE_SIMULATED = "simulated"
+MODE_REAL = "real"
+MODES = (MODE_SIMULATED, MODE_REAL)
+
 _COMMAND_UID = "COMMAND-VEHICLE"
 
 # Actors are identified by the track document's `_id` — the CoT UID, which is
@@ -197,7 +204,7 @@ def reset_tracks() -> int:
     return result.deleted_count
 
 
-def create(name: str, description: str, goal: str) -> dict:
+def create(name: str, description: str, goal: str, mode: str = MODE_REAL) -> dict:
     """Start a new mission. Callers must ensure none is active (see routers)."""
     reset_tracks()
     now = _now_ms()
@@ -206,6 +213,8 @@ def create(name: str, description: str, goal: str) -> dict:
         "name": name,
         "description": description,
         "goal": goal,
+        # Fixed for the life of the mission. See MODE_SIMULATED / MODE_REAL.
+        "mode": mode if mode in MODES else MODE_REAL,
         "status": STATUS_ACTIVE,
         "favorite": False,
         "created_by": _COMMAND_UID,

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useFeatures } from "@/lib/hooks/useFeatures";
 import { useMission } from "@/lib/hooks/useMission";
 
 // Drives the start-a-mission flow:
@@ -17,10 +18,18 @@ const ACTOR_POLL_MS = 3000;
 
 export function useMissionWizard() {
   const { startMission } = useMission();
+  const canSimulate = useFeatures()?.simulate === true;
   const [step, setStep] = useState("choose");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [goal, setGoal] = useState("");
+  // Simulated is the default wherever the deployment can drive emulated devices,
+  // which is the internal one. Everywhere else the choice is hidden and this
+  // stays "real", matching the backend's default.
+  const [mode, setMode] = useState("real");
+  useEffect(() => {
+    if (canSimulate) setMode("simulated");
+  }, [canSimulate]);
   const [mission, setMission] = useState(null);
   const [actors, setActors] = useState([]);
   const [past, setPast] = useState(null);
@@ -66,7 +75,7 @@ export function useMissionWizard() {
     setBusy(true);
     setError(null);
     try {
-      const created = await startMission({ name, description, goal });
+      const created = await startMission({ name, description, goal, mode });
       setMission(created);
       setStep("join");
     } catch (err) {
@@ -74,7 +83,7 @@ export function useMissionWizard() {
     } finally {
       setBusy(false);
     }
-  }, [startMission, name, description, goal]);
+  }, [startMission, name, description, goal, mode]);
 
   return {
     step,
@@ -85,6 +94,8 @@ export function useMissionWizard() {
     setDescription,
     goal,
     setGoal,
+    mode,
+    setMode,
     mission,
     actors,
     past,

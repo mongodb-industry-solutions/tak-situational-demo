@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { palette } from "@leafygreen-ui/palette";
+import { useFeatures } from "@/lib/hooks/useFeatures";
 import { useMissionWizard } from "./useMissionWizard";
 
 // The mission gate. The dashboard is always scoped to a mission, so with none
@@ -107,9 +108,38 @@ function formatDuration(mission) {
   return h ? `${h}h ${m}m` : m ? `${m}m ${s}s` : `${s}s`;
 }
 
+function ModeOption({ selected, onClick, title, detail }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      style={{
+        flex: 1,
+        textAlign: "left",
+        background: selected ? "#052e16" : palette.gray.dark2,
+        border: `1px solid ${selected ? "#22c55e" : palette.gray.dark1}`,
+        borderRadius: 6,
+        padding: "8px 10px",
+        cursor: "pointer",
+      }}
+    >
+      <div style={{ color: palette.white, fontFamily: "monospace", fontSize: 12, fontWeight: 700 }}>
+        {title}
+      </div>
+      <div style={{ color: palette.gray.base, fontSize: 11, marginTop: 3, lineHeight: 1.5 }}>
+        {detail}
+      </div>
+    </button>
+  );
+}
+
 export default function MissionWizard() {
   const router = useRouter();
   const w = useMissionWizard();
+  // Simulated actors need the Genymotion instances, which only the internal
+  // deployment has. Everywhere else the choice is hidden and the mission runs
+  // with real devices.
+  const canSimulate = useFeatures()?.simulate === true;
 
   const openReplay = (id) => router.push(`/missions/${id}`);
 
@@ -197,6 +227,26 @@ export default function MissionWizard() {
                 maxLength={2000}
               />
             </div>
+
+            {canSimulate && (
+              <div>
+                <span style={LABEL}>Actors</span>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <ModeOption
+                    selected={w.mode === "simulated"}
+                    onClick={() => w.setMode("simulated")}
+                    title="Simulated"
+                    detail="Drive emulated devices from this dashboard."
+                  />
+                  <ModeOption
+                    selected={w.mode === "real"}
+                    onClick={() => w.setMode("real")}
+                    title="Real devices"
+                    detail="Pair ATAK devices over the mesh."
+                  />
+                </div>
+              </div>
+            )}
 
             {w.error && (
               <div style={{ color: palette.red.base, fontSize: 12, fontFamily: "monospace" }}>⚠ {w.error}</div>

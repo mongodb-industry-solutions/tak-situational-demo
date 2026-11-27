@@ -40,6 +40,9 @@ class CreateMissionRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
     goal: str = Field(default="", max_length=2000)
+    # Optional so older clients keep working. The wizard only offers `simulated`
+    # where the deployment can actually drive emulated devices.
+    mode: str = Field(default=missions.MODE_REAL)
 
 
 @router.post("/missions", status_code=201)
@@ -53,7 +56,11 @@ async def create_mission(body: CreateMissionRequest):
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Mission name cannot be empty")
-    doc = missions.create(name, body.description.strip(), body.goal.strip())
+    if body.mode not in missions.MODES:
+        raise HTTPException(status_code=400, detail="Unknown mission mode")
+    doc = missions.create(
+        name, body.description.strip(), body.goal.strip(), mode=body.mode
+    )
     return _detail(doc)
 
 

@@ -41,11 +41,11 @@ export function MissionProvider({ children }) {
     return () => clearInterval(id);
   }, [refresh]);
 
-  const startMission = useCallback(async ({ name, description, goal }) => {
+  const startMission = useCallback(async ({ name, description, goal, mode }) => {
     const res = await fetch("/api/missions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, description, goal }),
+      body: JSON.stringify({ name, description, goal, mode }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {

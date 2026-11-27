@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { palette } from "@leafygreen-ui/palette";
+import { PATTERNS, PATTERN_ORDER } from "./patterns";
 
 export const GPS_PRESETS = [
   { label: "Camp Pendleton", lat: 33.3772, lng: -117.5277 },
@@ -30,11 +31,18 @@ export function sendGps(renderer, lat, lng, opts = {}) {
   }
 }
 
-export default function GpsControl({ label, renderer, preset }) {
+export default function GpsControl({ label, renderer, preset, pattern = "wander", onPattern = null, others = [], onPosition = null }) {
   const active = !!renderer;
   const [moving, setMoving] = useState(false);
   const moveRef = useRef(null);
   const walkRef = useRef({ lat: preset.lat, lng: preset.lng, bearing: 45 });
+  // The pattern and the other devices change while a movement is running, and the
+  // interval below must see the current ones rather than the ones from when it
+  // started.
+  const patternRef = useRef(pattern);
+  const othersRef = useRef(others);
+  useEffect(() => { patternRef.current = pattern; }, [pattern]);
+  useEffect(() => { othersRef.current = others; }, [others]);
 
   const stopMoving = useCallback(() => {
     if (moveRef.current) clearInterval(moveRef.current);
@@ -44,17 +52,25 @@ export default function GpsControl({ label, renderer, preset }) {
 
   const placeAt = useCallback((lat, lng) => {
     walkRef.current = { lat, lng, bearing: walkRef.current.bearing };
+    // A teleport starts a fresh pattern — the circle's anchor and the straight
+    // line's heading should be measured from here, not from where it was.
+    delete walkRef.current.anchor;
+    delete walkRef.current.angle;
     // stationary placement → speed 0 (no course; marker stays put)
     sendGps(renderer, lat.toFixed(6), lng.toFixed(6), { accuracy: 5, speed: 0 });
-  }, [renderer]);
+    onPosition?.({ lat, lng });
+  }, [renderer, onPosition]);
 
   // Drop the device onto its preset as soon as it connects, so ATAK gets a fix and
-  // leaves the globe view. Small delay lets ATAK's map settle after connect.
+  // leaves the globe view. Also re-runs when the preset changes — that is how the
+  // location swap moves a device that is already connected. The delay lets ATAK's
+  // map settle after connect; it is harmless on a later swap.
   useEffect(() => {
     if (!active) { stopMoving(); return; }
-    const t = setTimeout(() => placeAt(walkRef.current.lat, walkRef.current.lng), 2500);
+    walkRef.current = { ...walkRef.current, lat: preset.lat, lng: preset.lng };
+    const t = setTimeout(() => placeAt(preset.lat, preset.lng), 2500);
     return () => clearTimeout(t);
-  }, [active, placeAt, stopMoving]);
+  }, [active, preset.lat, preset.lng, placeAt, stopMoving]);
 
   useEffect(() => () => { if (moveRef.current) clearInterval(moveRef.current); }, []);
 
@@ -63,15 +79,14 @@ export default function GpsControl({ label, renderer, preset }) {
     if (!renderer) return;
     setMoving(true);
     moveRef.current = setInterval(() => {
-      const s = walkRef.current;
-      const rad = (s.bearing * Math.PI) / 180;
-      s.lat += 0.0006 * Math.cos(rad);   // ~65 m / tick
-      s.lng += 0.0006 * Math.sin(rad);
-      s.bearing = (s.bearing + (Math.random() - 0.5) * 30 + 360) % 360; // gentle wander
+      const step = PATTERNS[patternRef.current]?.step ?? PATTERNS.wander.step;
+      const next = step(walkRef.current, othersRef.current);
+      walkRef.current = next;
       // speed > 0 + bearing → ATAK treats it as travel and rotates the self-marker to course
-      sendGps(renderer, s.lat.toFixed(6), s.lng.toFixed(6), { bearing: Math.round(s.bearing), speed: 12, accuracy: 5 });
+      sendGps(renderer, next.lat.toFixed(6), next.lng.toFixed(6), { bearing: Math.round(next.bearing ?? 0), speed: 12, accuracy: 5 });
+      onPosition?.({ lat: next.lat, lng: next.lng });
     }, 2000);
-  }, [renderer, stopMoving]);
+  }, [renderer, stopMoving, onPosition]);
 
   return (
     <div style={{
@@ -108,6 +123,28 @@ export default function GpsControl({ label, renderer, preset }) {
             }}
           >
             {p.label}
+          </button>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+        {PATTERN_ORDER.map((key) => (
+          <button
+            key={key}
+            onClick={() => onPattern?.(key)}
+            disabled={!onPattern}
+            style={{
+              backgroundColor: pattern === key ? "#052e16" : palette.gray.dark2,
+              border: `1px solid ${pattern === key ? "#22c55e" : palette.gray.dark1}`,
+              borderRadius: 4,
+              color: palette.gray.light1,
+              fontFamily: "monospace",
+              fontSize: 10,
+              padding: "3px 8px",
+              cursor: onPattern ? "pointer" : "default",
+            }}
+          >
+            {PATTERNS[key].label}
           </button>
         ))}
       </div>

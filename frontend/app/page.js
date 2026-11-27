@@ -8,6 +8,7 @@ import AiChatPanel from "@/components/AiChatPanel/AiChatPanel";
 import MissionWizard from "@/components/MissionWizard/MissionWizard";
 import SimulatedDevices, { useSimCallsigns } from "@/components/SimulatedDevices/SimulatedDevices";
 import { useMission } from "@/lib/hooks/useMission";
+import { useCommandLocation } from "@/lib/hooks/useCommandLocation";
 import { palette } from "@leafygreen-ui/palette";
 
 export default function Home() {
@@ -17,6 +18,9 @@ export default function Home() {
   // screens beside the dashboard and its panels show only those devices.
   const simulated = active?.mode === "simulated";
   const callsigns = simulated ? simCallsigns : undefined;
+  // Simulated devices start where the command center is. Null on the local run,
+  // where the browser refuses geolocation, and the devices fall back to a preset.
+  const origin = useCommandLocation();
 
   return (
     <main style={{ backgroundColor: "#0d1117", height: "100vh", display: "flex", flexDirection: "column", overflow: "hidden" }}>
@@ -34,7 +38,7 @@ export default function Home() {
       ) : (
         <div style={{ flex: 1, minHeight: 0, display: "flex", padding: "12px", gap: "12px", overflow: "hidden" }}>
 
-          {simulated && <SimulatedDevices />}
+          {simulated && <SimulatedDevices origin={origin} />}
 
           {/* LEFT — 260px, scrollable node panel */}
           <div style={{ width: 260, flexShrink: 0, overflow: "hidden", display: "flex", flexDirection: "column" }}>
@@ -44,7 +48,7 @@ export default function Home() {
           {/* CENTRE — flex-1, map + AI chat stacked */}
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "12px" }}>
             <div style={{ flex: 1, minHeight: 0, borderRadius: "6px", overflow: "hidden", position: "relative", zIndex: 0 }}>
-              <Map callsigns={callsigns} />
+              <Map callsigns={callsigns} center={origin} />
             </div>
             <AiChatPanel callsigns={callsigns} />
           </div>

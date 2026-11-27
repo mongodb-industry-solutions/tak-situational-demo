@@ -6,7 +6,7 @@ import { useMap, isStale } from "./useMap";
 // Leaflet requires browser APIs — disable SSR
 const MapInner = dynamic(() => import("./MapInner"), { ssr: false });
 
-export default function Map({ callsigns }) {
+export default function Map({ callsigns, center }) {
   const { tracks, mapitems, alerts, photoFiles, loading, placeMarker, deleteMarker } = useMap(callsigns);
 
   if (loading) {
@@ -26,6 +26,7 @@ export default function Map({ callsigns }) {
       isStale={isStale}
       onPlaceMarker={placeMarker}
       onDeleteMarker={deleteMarker}
+      center={center}
     />
   );
 }

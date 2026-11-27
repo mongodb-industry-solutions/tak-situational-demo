@@ -46,6 +46,13 @@ function DeviceSkeleton() {
 export default function SimulatedDevices({ origin = null }) {
   const [renderers, setRenderers] = useState({});
   const [startSignal, setStartSignal] = useState(0);
+  // One pattern for both devices, and each device's live position so "approach
+  // nearest" and the location swap have something to work with.
+  const [pattern, setPattern] = useState("wander");
+  const [positions, setPositions] = useState({});
+  // Set by the swap button. `nonce` changes every click, so swapping back to a
+  // position a device already held still registers as a change.
+  const [swapped, setSwapped] = useState({});
   const features = useFeatures();
 
   const devices = useMemo(
@@ -75,6 +82,23 @@ export default function SimulatedDevices({ origin = null }) {
       minHeight: 0, paddingRight: 16, borderRight: `1px solid ${palette.gray.dark2}`,
     }}>
       <button
+        onClick={() => {
+          // Exchange the two devices' positions. Each control reads its preset
+          // change and drops the device there.
+          const [a, b] = devices;
+          if (!a || !b || !positions[a] || !positions[b]) return;
+          setSwapped((prev) => ({ [a]: positions[b], [b]: positions[a], nonce: (prev.nonce ?? 0) + 1 }));
+        }}
+        style={{
+          backgroundColor: palette.gray.dark2, border: `1px solid ${palette.gray.dark1}`, borderRadius: 6,
+          color: palette.gray.light1, fontFamily: "monospace", fontSize: 11, fontWeight: 700,
+          padding: "6px 12px", cursor: "pointer", letterSpacing: "0.05em", flexShrink: 0,
+        }}
+      >
+        ⇄ SWAP LOCATIONS
+      </button>
+
+      <button
         onClick={() => setStartSignal((s) => s + 1)}
         style={{
           backgroundColor: "#166534", border: "1px solid #22c55e", borderRadius: 6, color: palette.white,
@@ -96,7 +120,15 @@ export default function SimulatedDevices({ origin = null }) {
               startSignal={startSignal}
               onReady={onReadyByDevice[d]}
             />
-            <GpsControl label={cfg.callsign} renderer={renderers[d] ?? null} preset={presetFor(d)} />
+            <GpsControl
+              label={cfg.callsign}
+              renderer={renderers[d] ?? null}
+              preset={swapped[d] ?? presetFor(d)}
+              pattern={pattern}
+              onPattern={setPattern}
+              others={devices.filter((o) => o !== d).map((o) => positions[o]).filter(Boolean)}
+              onPosition={(pos) => setPositions((prev) => ({ ...prev, [d]: pos }))}
+            />
           </div>
         );
       })}

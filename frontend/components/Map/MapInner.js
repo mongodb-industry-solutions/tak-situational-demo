@@ -324,7 +324,7 @@ function extractEmergencyType(xmlStr) {
 
 // `readOnly` is for the mission replay: same rendering, but no marker tool and
 // no remove buttons, because a completed mission accepts no writes.
-export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale, onPlaceMarker, onDeleteMarker, readOnly = false }) {
+export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale, onPlaceMarker, onDeleteMarker, readOnly = false, center: centerOverride = null }) {
   const mapRef = useRef(null);
   const [mapMode, setMapMode] = useState("pan");
   const [markerType, setMarkerType] = useState("a-f-G");
@@ -375,7 +375,13 @@ export default function MapInner({ tracks, mapitems, alerts, photoFiles, isStale
   const photoItemIds = new Set((photoFiles || []).filter(p => p.itemId && p.j != null).map(p => p.itemId));
 
   const firstFresh = tracks.find((t) => t.j != null && t.l != null);
-  const center = firstFresh ? [firstFresh.j, firstFresh.l] : [27.02, -81.26];
+  // A known command-center location beats the hardcoded fallback, but a device
+  // that has already checked in beats both — the map should open on the action.
+  const center = firstFresh
+    ? [firstFresh.j, firstFresh.l]
+    : centerOverride
+      ? [centerOverride.lat, centerOverride.lng]
+      : [27.02, -81.26];
 
   return (
     <div style={{ position: "relative", width: "100%", height: "100%" }}>

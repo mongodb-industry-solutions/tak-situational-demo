@@ -288,29 +288,14 @@ export default function GenymotionEmulator({
   // Auto-start (off by default to stay cost-safe and avoid dev StrictMode double-starts).
   useEffect(() => {
     if (autoStart) start();
-    // Best-effort stop if the tab is closed while a device is running.
-    const onUnload = () => {
-      if (instanceRef.current) {
-        fetch(`/api/genymotion/device?label=${instanceRef.current}`, {
-          method: "DELETE",
-          keepalive: true,
-        }).catch(() => {});
-      }
-    };
-    window.addEventListener("beforeunload", onUnload);
     return () => {
-      window.removeEventListener("beforeunload", onUnload);
       clearInterval(pollRef.current);
       clearInterval(ratioPollRef.current);
+      // Disconnect the screen only. DELETE powers the EC2 instance off, and this
+      // cleanup runs on every reload and every dev-server restart — which was
+      // shutting the instances down mid-setup. The Stop button is what stops them.
       teardownPlayer();
-      if (instanceRef.current) {
-        // keepalive lets this DELETE complete after unmount/navigation
-        fetch(`/api/genymotion/device?label=${instanceRef.current}`, {
-          method: "DELETE",
-          keepalive: true,
-        }).catch(() => {});
-        instanceRef.current = null;
-      }
+      instanceRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoStart]);

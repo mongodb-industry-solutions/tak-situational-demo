@@ -28,8 +28,9 @@ model, deployment, external dependencies — rather than every commit.
   `tak-situational-demo-reports`, grants `s3:PutObject`, `s3:GetObject` and
   `s3:DeleteObject` on
   `arn:aws:s3:::industry-solutions-demos/industry/mobile/tak-situational-demo/reports/*`
-  and nothing else. It does not cover the mesh-join QR, which still needs
-  `s3:GetObject` on the wider prefix.
+  and nothing else. The same policy grants `s3:GetObject` on the mesh-join QR,
+  `industry/mobile/tak-situational-demo/ditto_identity_qr.png`, and only that
+  object.
 - A development run, `make dev-up`, that runs the same Docker images the deploy
   builds but pointed at the cloud services. It is for testing a change before
   deploying and is documented in `docs/INTERNAL_DEPLOY_MAINTENANCE.md`, separate

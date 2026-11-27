@@ -297,10 +297,8 @@ def _get_anthropic_client():
 
         kwargs: dict = {"api_key": _LLM_API_KEY}
         if _LLM_BASE_URL:
-            kwargs["base_url"] = _LLM_BASE_URL
-            # MongoDB's gateway authenticates with an `api-key` header rather
-            # than Anthropic's native scheme.
-            kwargs["default_headers"] = {"api-key": _LLM_API_KEY}
+            # The SDK appends /v1/messages, so the base URL must not include it.
+            kwargs["base_url"] = _LLM_BASE_URL.rstrip("/")
         _anthropic_client = anthropic.Anthropic(**kwargs)
     return _anthropic_client
 

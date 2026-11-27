@@ -106,10 +106,12 @@ async def api_features():
     """
     devices = genymotion.configured_devices()
     return {
-        # Paused internal work (Genymotion-backed ATAK emulation). Hidden unless
-        # explicitly switched on AND at least one device is configured, so
-        # nobody is shown a view that cannot connect to anything.
-        "simulate": _truthy(os.getenv("ENABLE_SIMULATE")) and bool(devices),
+        # On wherever emulated devices are configured, which is the deployed and
+        # development runs. The self-hosted stack sets ENABLE_SIMULATE=false
+        # because it has no Genymotion instances; the device check is the real
+        # gate, so an unconfigured deployment never shows a view that cannot
+        # connect to anything.
+        "simulate": _truthy(os.getenv("ENABLE_SIMULATE", "true")) and bool(devices),
         # Which emulated devices exist (e.g. ["alpha"]). The Simulate view
         # renders only these rather than assuming both ALPHA and BRAVO.
         "simulateDevices": devices,

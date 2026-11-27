@@ -129,6 +129,18 @@ async def get_mission_timeline(mission_id: str):
 
 
 # ── Lifecycle ──────────────────────────────────────────────────────────────
+@router.post("/missions/{mission_id}/heartbeat")
+async def heartbeat(mission_id: str):
+    """The open dashboard calls this to say an operator is present.
+
+    It resets the idle clock only. Device traffic never does, so a mission whose
+    browser was closed still ends once the idle limit passes.
+    """
+    if not missions.touch(mission_id):
+        raise HTTPException(status_code=404, detail="No active mission with that id")
+    return {"ok": True}
+
+
 @router.post("/missions/{mission_id}/complete")
 async def complete_mission(mission_id: str):
     """Close a mission. After this, the dashboard refuses new writes."""

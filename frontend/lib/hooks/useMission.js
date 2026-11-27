@@ -15,6 +15,9 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 const MissionContext = createContext(null);
 
 const POLL_MS = 5000;
+// Well inside the idle limit, so a present operator never trips it, and frequent
+// enough that closing the tab ends the mission promptly.
+const HEARTBEAT_MS = 30000;
 
 export function MissionProvider({ children }) {
   const [active, setActive] = useState(null);
@@ -40,6 +43,20 @@ export function MissionProvider({ children }) {
     const id = setInterval(refresh, POLL_MS);
     return () => clearInterval(id);
   }, [refresh]);
+
+  // Presence. Device traffic does not keep a mission alive, so the open page has
+  // to say so itself. Stops the moment the mission ends, which is what lets the
+  // idle limit fire after the tab is closed.
+  useEffect(() => {
+    const missionId = active?._id;
+    if (!missionId) return;
+    const beat = () => {
+      fetch(`/api/missions/${missionId}/heartbeat`, { method: "POST" }).catch(() => {});
+    };
+    beat();
+    const id = setInterval(beat, HEARTBEAT_MS);
+    return () => clearInterval(id);
+  }, [active?._id]);
 
   const startMission = useCallback(async ({ name, description, goal, mode }) => {
     const res = await fetch("/api/missions", {

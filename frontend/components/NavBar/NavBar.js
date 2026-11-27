@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -10,6 +10,27 @@ import { useFeatures } from "@/lib/hooks/useFeatures";
 import { useMission } from "@/lib/hooks/useMission";
 import { palette } from "@leafygreen-ui/palette";
 
+// Both clocks a live mission runs on. `remaining` is what is left; the caller
+// decides which deadline. Never negative, so a stale poll shows 0:00 rather than
+// counting up.
+function useCountdown(deadlineMs) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!deadlineMs) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [deadlineMs]);
+  if (!deadlineMs) return null;
+  return Math.max(0, deadlineMs - now);
+}
+
+function formatRemaining(ms) {
+  const total = Math.ceil(ms / 1000);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
 export default function NavBar() {
   const pathname = usePathname();
   const onSimulate = pathname === "/simulate";
@@ -17,6 +38,16 @@ export default function NavBar() {
   const features = useFeatures();
   const { active, completeMission } = useMission();
   const [completing, setCompleting] = useState(false);
+
+  // Two deadlines, both shown. The idle one resets whenever this page is open;
+  // the cap never does. Polling refreshes `last_seen_ms`, so the idle countdown
+  // jumps back up rather than running out while someone is watching.
+  const idleLeft = useCountdown(
+    active ? (active.last_seen_ms ?? active.started_at_ms) + (active.idle_timeout_ms ?? 0) : null
+  );
+  const capLeft = useCountdown(
+    active ? active.started_at_ms + (active.max_duration_ms ?? 0) : null
+  );
 
   // Completing is a one-way door: the mission becomes read-only and the
   // recorder stops. Confirm before doing that to a live operation.
@@ -120,6 +151,22 @@ export default function NavBar() {
             <span style={{ color: palette.white, fontFamily: "monospace", fontSize: "12px", fontWeight: 600, maxWidth: 220, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
               {active.name}
             </span>
+            {idleLeft != null && (
+              <span
+                title="Closes automatically if nobody is watching"
+                style={{ color: idleLeft < 60_000 ? palette.yellow.base : palette.gray.base, fontFamily: "monospace", fontSize: "11px" }}
+              >
+                idle {formatRemaining(idleLeft)}
+              </span>
+            )}
+            {capLeft != null && (
+              <span
+                title="A mission cannot run longer than this"
+                style={{ color: capLeft < 60_000 ? palette.red.base : palette.gray.base, fontFamily: "monospace", fontSize: "11px" }}
+              >
+                ends {formatRemaining(capLeft)}
+              </span>
+            )}
             <button
               onClick={handleComplete}
               disabled={completing}

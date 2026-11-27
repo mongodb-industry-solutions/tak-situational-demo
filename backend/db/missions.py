@@ -20,6 +20,7 @@ live collections. Copying them would duplicate the edge data and, worse, make a
 mission delete look like a real delete to the mesh.
 """
 
+import os
 import time
 import uuid
 from datetime import UTC, datetime
@@ -38,6 +39,18 @@ STATUS_COMPLETED = "completed"
 MODE_SIMULATED = "simulated"
 MODE_REAL = "real"
 MODES = (MODE_SIMULATED, MODE_REAL)
+
+# A demo mission must end even if nobody marks it complete — an active mission
+# blocks every other one from starting. Two limits, both enforced server-side so
+# a closed browser still ends it:
+#
+#   idle — no operator present. Device reports do not count; a unit moving on
+#          its own must not keep a forgotten mission alive.
+#   cap  — absolute, however active the operator is.
+#
+# Both are overridable for a longer demo without a code change.
+IDLE_TIMEOUT_MS = int(os.environ.get("MISSION_IDLE_TIMEOUT_MS", str(5 * 60 * 1000)))
+MAX_DURATION_MS = int(os.environ.get("MISSION_MAX_DURATION_MS", str(20 * 60 * 1000)))
 
 _COMMAND_UID = "COMMAND-VEHICLE"
 
@@ -221,12 +234,56 @@ def create(name: str, description: str, goal: str, mode: str = MODE_REAL) -> dic
         "created_at_ms": now,
         "started_at_ms": now,
         "completed_at_ms": None,
+        # The idle clock starts at creation. The open dashboard resets it with a
+        # heartbeat; device traffic never does.
+        "last_seen_ms": now,
+        "idle_timeout_ms": IDLE_TIMEOUT_MS,
+        "max_duration_ms": MAX_DURATION_MS,
         # One AI conversation per mission, so LEAFY-AI's answers stay with the
         # operation they were given for — and are replayed with it.
         "ai_session_id": f"mission-{uuid.uuid4()}",
     }
     _db.get_collection(MISSION).insert_one(doc)
     return doc
+
+
+def touch(mission_id: str) -> bool:
+    """Record that an operator is present, resetting the idle clock.
+
+    Only meaningful while the mission is active — a heartbeat must not reopen a
+    completed one.
+    """
+    result = _db.get_collection(MISSION).update_one(
+        {"_id": mission_id, "status": STATUS_ACTIVE},
+        {"$set": {"last_seen_ms": _now_ms()}},
+    )
+    return result.matched_count == 1
+
+
+def enforce_limits() -> str | None:
+    """Complete the active mission if it has been forgotten or run too long.
+
+    Returns the reason ("idle" or "cap") when it closed one, else None. Called on
+    a schedule rather than on each request, so it fires even with no traffic.
+    """
+    mission = active()
+    if not mission:
+        return None
+    now = _now_ms()
+    started = mission.get("started_at_ms") or now
+    last_seen = mission.get("last_seen_ms") or started
+    idle_limit = mission.get("idle_timeout_ms") or IDLE_TIMEOUT_MS
+    cap = mission.get("max_duration_ms") or MAX_DURATION_MS
+
+    reason = None
+    if now - started >= cap:
+        reason = "cap"
+    elif now - last_seen >= idle_limit:
+        reason = "idle"
+    if not reason:
+        return None
+    complete(mission["_id"])
+    return reason
 
 
 def complete(mission_id: str) -> bool:

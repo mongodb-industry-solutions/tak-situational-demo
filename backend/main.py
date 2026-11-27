@@ -1,3 +1,5 @@
+import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -8,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 load_dotenv()
 
 import recorder
+from db import missions as missions_db
 from routers import (
     alerts,
     chat,
@@ -32,10 +35,27 @@ async def lifespan(app: FastAPI):
     so it owns its own error handling.
     """
     stop_recorder = recorder.start()
+    # Closes a mission that outlives its idle limit or its hard cap. Runs here,
+    # not on a request, so it fires even when nobody is watching.
+    limit_task = asyncio.create_task(_enforce_mission_limits())
     try:
         yield
     finally:
+        limit_task.cancel()
         stop_recorder.set()
+
+
+async def _enforce_mission_limits() -> None:
+    log = logging.getLogger("missions")
+    while True:
+        await asyncio.sleep(15)
+        try:
+            reason = missions_db.enforce_limits()
+        except Exception:
+            log.warning("mission limit check failed", exc_info=True)
+            continue
+        if reason:
+            log.info("mission auto-completed: %s", reason)
 
 
 app = FastAPI(title="TAK Situational Demo", lifespan=lifespan)

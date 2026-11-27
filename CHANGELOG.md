@@ -29,6 +29,22 @@ model, deployment, external dependencies — rather than every commit.
   deploying and is documented in `docs/INTERNAL_DEPLOY_MAINTENANCE.md`, separate
   from the self-hosted `make setup` path. It reads `backend/.env` and takes AWS
   credentials from the operator's own `~/.aws` profile, which is never committed.
+- A mission is started with a mode, simulated or real, chosen once and fixed for
+  its lifetime. Where emulated devices are available the choice defaults to
+  simulated and the live view splits to show the device screens; elsewhere only
+  real devices are offered.
+- A mission ends itself. It closes after 5 minutes with nobody watching, and it
+  cannot run longer than 20. The navbar counts down both. Device traffic does not
+  count as presence — only the open dashboard does.
+- Simulated devices start at the command center's location on the deployed path,
+  and can be driven in a circle, a straight line, toward the nearest unit, or on
+  a wander. Their positions can be swapped.
+- The replay view has the AI assistant. Asking it to find a moment, such as the
+  first alarm, seeks the player to that point in the recording.
+- A completed mission can be downloaded as a PDF report. It is generated once and
+  stored, so a later download returns the same file. The deployed path stores it
+  in S3 and the local stack in an in-cluster S3 gateway.
+
 - The Genymotion instance role was renamed from
   `ist-tak-situational-demo-genymotion-role` to `tak-situational-demo-instances`,
   and both instances reassociated to it. IAM roles cannot be renamed in place, so
@@ -40,6 +56,10 @@ model, deployment, external dependencies — rather than every commit.
   position, so a device that reported during an earlier mission kept showing up
   in the next one. Starting a mission now clears those positions, and a device
   reappears only when it checks in again.
+
+- The "Tell me more" modal describes the mission flow — one live mission, the
+  5 and 20 minute limits, simulated versus real actors, and replay — instead of
+  the earlier always-on dashboard.
 
 - The AI panel now uses Grove's AI Gateway
   (`https://ai-gateway.corp.mongodb.com/anthropic`) instead of the Azure gateway

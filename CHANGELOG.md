@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to this project are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html) once it cuts
+releases. Until then, changes are grouped under the release they will ship in.
+
+This is a demo, so the log tracks changes a future reader would trip over — data
+model, deployment, external dependencies — rather than every commit.
+
+## [Unreleased]
+
+### Added
+
+- The Simulate view can power its Genymotion PaaS EC2 instances on and off.
+  `POST /api/genymotion/device` calls `ec2:StartInstances` and `DELETE` calls
+  `ec2:StopInstances`, but only when `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set;
+  otherwise the instance is assumed always-on and the endpoints only manage the
+  browser session. A device is reported `ONLINE` only once its signalling
+  endpoint answers, so the player is never handed an address for a box that is
+  still booting. See [ADR 0001](docs/adr/0001-genymotion-instance-lifecycle.md).
+- Architecture decision records, under `docs/adr/`.
+- A dedicated IRSA role, `tak-situational-demo-irsa`, assumable only by this
+  app's service account. Staging now references it instead of the shared
+  `kanopy-staging-cicd-irsa` role. See
+  [ADR 0001](docs/adr/0001-genymotion-instance-lifecycle.md).
+- A development run, `make dev-up`, that runs the same Docker images the deploy
+  builds but pointed at the cloud services. It is for testing a change before
+  deploying and is documented in `docs/INTERNAL_DEPLOY_MAINTENANCE.md`, separate
+  from the self-hosted `make setup` path. It reads `backend/.env` and takes AWS
+  credentials from the operator's own `~/.aws` profile, which is never committed.
+- The Genymotion instance role was renamed from
+  `ist-tak-situational-demo-genymotion-role` to `tak-situational-demo-instances`,
+  and both instances reassociated to it. IAM roles cannot be renamed in place, so
+  the old role was recreated under the new name and the original deleted.
+
+### Changed
+
+- A new mission starts with no devices. `track` holds only each device's latest
+  position, so a device that reported during an earlier mission kept showing up
+  in the next one. Starting a mission now clears those positions, and a device
+  reappears only when it checks in again.
+
+- The AI panel now uses Grove's AI Gateway
+  (`https://ai-gateway.corp.mongodb.com/anthropic`) instead of the Azure gateway
+  (`grove-gateway-prod.azure-api.net`), which is retired on 2026-12-01. The new
+  gateway authenticates with Anthropic's own `x-api-key` header, so the legacy
+  `api-key` header workaround is gone. The Kanopy secret's `LLM_BASE_URL` and
+  `LLM_API_KEY` must be reissued from the
+  [Grove request page](https://grove.aix.prod.corp.mongodb.com/).
+
+- Both simulated devices now run the Genymotion PaaS Android 16 arm64 image. The
+  Android 15 Marketplace grant was deleted by its issuer, so that image can no
+  longer be launched. ALPHA was rebuilt (`i-06e01625d532c2807`) and BRAVO
+  provisioned (`i-0e9cd2a3e5f1d8645`) in `us-east-1`, account `275662791714`.
+  ALPHA's previous root volume was snapshotted first (`snap-035a68002d8114251`).

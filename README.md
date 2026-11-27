@@ -64,11 +64,11 @@ string, the Ops Manager login, and the values for pairing an ATAK device.
 
 ### Requirements
 
-|       |                                                                                  |
-| ----- | -------------------------------------------------------------------------------- |
-| Tools | Docker, `kind`, `kubectl`, `helm`, `openssl`, `curl`, `python3`, `lsof`          |
-| RAM   | **32 GB recommended.** 24 GB works if little else is running; 16 GB will thrash. |
-| Disk  | ~30 GB for images and volumes                                                    |
+|       |                                                                                                                      |
+| ----- | -------------------------------------------------------------------------------------------------------------------- |
+| Tools | Docker, `kind`, `kubectl`, `helm`, `openssl`, `curl`, `python3`, `lsof`                                              |
+| RAM   | **32 GB recommended.** 24 GB works if little else is running; 16 GB will thrash.                                     |
+| Disk  | ~30 GB for images and volumes                                                                                        |
 | Ports | 80, 443, 27017 and 8080 must all be free — kind publishes all four, and any conflict stops the cluster from starting |
 
 `scripts/preflight.sh` checks all of this and runs automatically.
@@ -132,6 +132,8 @@ docs/        RUN_LOCAL · architecture · troubleshooting · internal deploy
 | [`docs/architecture.md`](docs/architecture.md)                               | How the pieces fit, data flow, schema, design decisions, known gaps.                     |
 | [`docs/troubleshooting.md`](docs/troubleshooting.md)                         | Symptom-first fixes.                                                                     |
 | [`docs/INTERNAL_DEPLOY_MAINTENANCE.md`](docs/INTERNAL_DEPLOY_MAINTENANCE.md) | The hosted Kanopy/Atlas/Ditto Cloud deployment — **MongoDB internal only**.              |
+| [`docs/adr/`](docs/adr/)                                                     | Architecture decision records. Read before revisiting a settled decision.                |
+| [`CHANGELOG.md`](CHANGELOG.md)                                               | Notable changes, in [Keep a Changelog](https://keepachangelog.com/) form.                |
 
 ## A note on the hosted deployment
 
@@ -142,9 +144,10 @@ infrastructure (Kanopy, the LLM gateway, a private S3 asset, Genymotion) that
 nobody outside MongoDB can provision. Everything in this README and in
 `docs/RUN_LOCAL.md` describes the self-hosted path, which is the supported one.
 
-The `/simulate` view and the `genymotion` router belong to a **paused** effort to
-emulate ATAK devices for sales demos. They are kept in-tree but hidden unless
-`ENABLE_SIMULATE=true`, so a fresh clone shows no dead buttons.
+The `/simulate` view emulates ATAK devices for sales demos on Genymotion PaaS EC2
+instances. It is hidden unless `ENABLE_SIMULATE=true`. When an instance id is
+configured the backend powers that instance on and off on demand; otherwise it
+assumes the instance is always running and only reports whether it is reachable.
 
 ## License
 

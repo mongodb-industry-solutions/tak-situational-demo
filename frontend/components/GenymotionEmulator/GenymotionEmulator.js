@@ -233,7 +233,16 @@ export default function GenymotionEmulator({
           const r = await fetch(`/api/genymotion/device?label=${instanceRef.current}`);
           const d = await r.json();
           if (gen !== generationRef.current) { clearInterval(pollRef.current); return; }
-          if (d.state === "ONLINE" && d.webrtcAddress && d.token) {
+          if (d.state === "OFFLINE" || d.state === "STOPPED") {
+            // OFFLINE: configured but not reachable, and this deployment does not
+            // manage the instance, so waiting will not help. STOPPED: we do manage
+            // it, but it is powered off and a start was not issued — same outcome
+            // for the viewer. Fail immediately instead of polling to the timeout.
+            clearInterval(pollRef.current);
+            pollRef.current = null;
+            setMsg("instance is not running — start it, then retry");
+            setBoth("error");
+          } else if (d.state === "ONLINE" && d.webrtcAddress && d.token) {
             clearInterval(pollRef.current);
             pollRef.current = null;
             try {

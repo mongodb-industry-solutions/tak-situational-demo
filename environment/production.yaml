@@ -87,7 +87,7 @@ sidecarContainers:
       - name: S3_ASSET_BUCKET
         value: industry-solutions-demos
       - name: S3_ASSET_KEY
-        value: industry/mobile/ditto_identity_qr.png
+        value: industry/mobile/tak-situational-demo/ditto_identity_qr.png
       - name: S3_ASSET_REGION
         value: us-east-1
 

@@ -74,6 +74,23 @@ sidecarContainers:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_TOKEN_BRAVO
             optional: true
+      # EC2 instance ids for on-demand start/stop. Optional: unset, the backend
+      # treats the device as always-on and never calls EC2. Distinct from the
+      # TOKEN above, which is handed to the browser — see docs/adr/0001.
+      - name: GENYMOTION_PAAS_INSTANCE_ALPHA
+        valueFrom:
+          secretKeyRef:
+            name: tak-situational-demo
+            key: GENYMOTION_PAAS_INSTANCE_ALPHA
+            optional: true
+      - name: GENYMOTION_PAAS_INSTANCE_BRAVO
+        valueFrom:
+          secretKeyRef:
+            name: tak-situational-demo
+            key: GENYMOTION_PAAS_INSTANCE_BRAVO
+            optional: true
+      - name: GENYMOTION_EC2_REGION
+        value: us-east-1
       # Enables the Simulate view (Genymotion-backed ATAK emulation). Internal
       # deployments only: it needs the GENYMOTION_PAAS_* instances above, which
       # nobody outside MongoDB can provision. Surfaced to the frontend via
@@ -86,16 +103,21 @@ sidecarContainers:
       - name: S3_ASSET_BUCKET
         value: industry-solutions-demos
       - name: S3_ASSET_KEY
-        value: industry/mobile/ditto_identity_qr.png
+        value: industry/mobile/tak-situational-demo/ditto_identity_qr.png
       - name: S3_ASSET_REGION
         value: us-east-1
 
 ## AWS IRSA
+# A role dedicated to this app, assumable only by its own service account
+# (industrysolutions:tak-situational-demo-sa). It grants ec2:StartInstances and
+# ec2:StopInstances on the two Genymotion instances and nothing else. The shared
+# kanopy-staging-cicd-irsa role is deliberately not used — its trust policy allows
+# every service account in the namespace. See docs/adr/0001.
 serviceAccount:
   enabled: true
   irsa:
     accountId: "275662791714"
-    roleName: "kanopy-staging-cicd-irsa"
+    roleName: "tak-situational-demo-irsa"
 
 ## Kanopy security and ownership (requires web-app chart v4.30.0+)
 security:

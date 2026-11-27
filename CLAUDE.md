@@ -222,8 +222,17 @@ APKs, and the ATAK CIV SDK checkout. **Never** move anything from there into
   `docs/troubleshooting.md#missions`.
 - **Attachments are ephemeral locally** (Big Peer in-memory backend) — photo
   thumbnails are lost when the API pod restarts.
-- **`/simulate` + `routers/genymotion.py` are paused work** (Genymotion PaaS
-  instances parked). Hidden unless `ENABLE_SIMULATE=true`. Don't build on it.
+- **`/simulate` + `routers/genymotion.py` drive Genymotion PaaS EC2 instances.**
+  The backend probes the signalling endpoint and reports `ONLINE` only once it
+  answers. It calls `ec2:StartInstances`/`StopInstances` only when
+  `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set, using the default AWS credential
+  chain — so it works locally with an AWS profile, and on Kanopy through the
+  dedicated `tak-situational-demo-irsa` role, which staging already references.
+  The shared role was deliberately not widened. Hidden unless
+  `ENABLE_SIMULATE=true`. ALPHA (`i-06e01625d532c2807`) and BRAVO
+  (`i-0e9cd2a3e5f1d8645`) are both provisioned in `us-east-1` on the Android 16
+  AMI. The Android 15 grant was deleted by its issuer, so that AMI can no longer
+  be launched.
 - `FilePanel`, `AlertPanel`, `TelemetryPanel` JSX components are not rendered by
   any page — only their hooks are reused (`useFilePanel` by `ChatPanel`).
 - Queryable Encryption: talk-track only, demonstrated live in Compass/Atlas UI.

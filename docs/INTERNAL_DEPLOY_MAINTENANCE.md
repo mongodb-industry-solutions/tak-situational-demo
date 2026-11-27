@@ -16,6 +16,51 @@ If you just want to run the demo, use the self-hosted path instead —
 
 ---
 
+## Development run
+
+Run the same Docker images the deploy builds, on your own machine, pointed at
+the cloud services. Use it to check a change before pushing to `staging`. It is
+not the self-hosted path and needs the same internal accounts the deploy does.
+
+```bash
+cp backend/.env.example backend/.env   # once — fill in the cloud block
+make dev-up                            # http://localhost:3000, runs detached
+make dev-logs                          # follow the container logs
+make dev-down
+```
+
+`backend/.env` is gitignored. Fill in the Atlas connection string, the Ditto
+Cloud host and API key, the S3 asset settings, and the LLM gateway block from
+`backend/.env.example`. Set `ENABLE_SIMULATE="true"` and the `GENYMOTION_PAAS_*`
+values to exercise the Simulate view.
+
+### AWS credentials
+
+The container does not get credentials from `backend/.env`, and none are baked
+into the image. Compose mounts your `~/.aws` read-only and selects a profile, so
+boto3 uses whatever that profile resolves to — the same default chain the pod
+uses through IRSA. You configure this yourself; the repo holds no keys.
+
+The profile defaults to `dittocloud`. Pick another with
+`AWS_PROFILE=<name> make dev-up`.
+
+1. Install the AWS CLI if you don't have it.
+2. `aws configure sso`, and create a profile that can assume a role in account
+   `275662791714`. Name it `dittocloud`, or note whatever name you choose.
+3. `aws sso login --profile dittocloud`, and confirm with
+   `aws sts get-caller-identity --profile dittocloud`. The account must be
+   `275662791714`.
+4. That profile needs `s3:GetObject` on
+   `arn:aws:s3:::industry-solutions-demos/industry/mobile/*` to serve the
+   mesh-join QR, and `ec2:StartInstances`, `ec2:StopInstances` and
+   `ec2:DescribeInstances` to power the Genymotion instances. Without the EC2
+   actions the dashboard still runs; start/stop returns a 503.
+
+Sessions expire. When the QR or the device start begins failing with a
+credentials error, run `aws sso login --profile dittocloud` again.
+
+---
+
 ## Overview
 
 One `mongodb/web-app` (chart **4.30.0**) Helm release deploying a **single pod
@@ -129,12 +174,12 @@ The QR encodes a real Ditto Cloud credential, so it is **never committed**. Uplo
 it to the shared bucket and let the backend stream it via `/api/ditto/qr`:
 
 ```
-s3://industry-solutions-demos/industry/mobile/ditto_identity_qr.png
+s3://industry-solutions-demos/industry/mobile/tak-situational-demo/ditto_identity_qr.png
 ```
 
-The IRSA role (`kanopy-staging-cicd-irsa` / `kanopy-prod-cicd-irsa`, account
-`275662791714`) needs `s3:GetObject` on
-`arn:aws:s3:::industry-solutions-demos/industry/mobile/*`.
+Staging's role (`tak-situational-demo-irsa`, account `275662791714`) needs
+`s3:GetObject` on `arn:aws:s3:::industry-solutions-demos/industry/mobile/*`.
+Production still uses `kanopy-prod-cicd-irsa`, which already has it.
 
 > Self-hosted runs don't need this at all — the backend generates the QR
 > in-process from the Big Peer values. The S3 path is only taken when
@@ -142,9 +187,16 @@ The IRSA role (`kanopy-staging-cicd-irsa` / `kanopy-prod-cicd-irsa`, account
 
 ### 5. LLM gateway (AI panel)
 
-The AI panel uses MongoDB's internal Anthropic-compatible gateway:
-`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`. Authentication is an `api-key`
-header, not Anthropic's native scheme — `routers/systemai.py` handles that.
+The AI panel uses Grove's AI Gateway, which is Anthropic-compatible:
+`LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`. The base URL is
+`https://ai-gateway.corp.mongodb.com/anthropic` — the SDK appends
+`/v1/messages` itself, so the value must not include that suffix. The gateway
+authenticates with Anthropic's own `x-api-key` header, which the SDK sends.
+
+The previous gateway (`grove-gateway-prod.azure-api.net`, which wanted an
+`api-key` header) is retired on 2026-12-01. Keys for the new gateway are minted
+on the [Grove request page](https://grove.aix.prod.corp.mongodb.com/) and shown
+only once.
 
 Leave `LLM_PROVIDER` unset: with `LLM_API_KEY` present and no
 `OLLAMA_BASE_URL`, the backend auto-selects the `anthropic` path. (Local uses
@@ -162,7 +214,7 @@ helm ksec set tak-situational-demo \
   DITTO_URL_EP="<big-peer-host>" \
   DITTO_API_KEY="<ditto-api-key>" \
   LLM_API_KEY="<gateway-key>" \
-  LLM_BASE_URL="<gateway-base-url>" \
+  LLM_BASE_URL="https://ai-gateway.corp.mongodb.com/anthropic" \
   LLM_MODEL="claude-opus-4-7" \
   CARTO_API_KEY="<carto-key>" \
   GENYMOTION_PAAS_HOST_ALPHA="<host>" \
@@ -251,9 +303,21 @@ Push to `staging`. Drone builds and deploys.
   Cloud needs a Ditto support request to restart the pod; self-hosted you can
   delete it yourself. Monitor change-stream event rates and the
   `__ditto_unsynced_documents` collection.
-- **Genymotion is parked.** The Simulate view's EC2 instances are stopped and the
-  subscription was being cancelled, so `/simulate` will not stream a device even
-  with `ENABLE_SIMULATE=true`. Treat it as paused work, not a feature.
+- **Genymotion start/stop is granted, but not wired through yet.** `/simulate`
+  powers an instance on and off only when `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set.
+  Staging's role (`tak-situational-demo-irsa`) already has `ec2:StartInstances` and
+  `ec2:StopInstances` on the two instance ARNs plus `ec2:DescribeInstances`, and
+  `environment/staging.yaml` points at it. It takes effect on the next deploy, and
+  only once those instance ids are added to the `tak-situational-demo` Kanopy secret.
+  Until then, leave them unset and start the instances by hand. The backend probes
+  the signalling endpoint and reports `ONLINE` only once it answers, so a
+  powered-off instance fails with a clear message instead of a broken player. ALPHA
+  (`i-06e01625d532c2807`) and BRAVO (`i-0e9cd2a3e5f1d8645`) are both provisioned in
+  `us-east-1`, account `275662791714`, on the Android 16 AMI
+  (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace grant was deleted by its
+  issuer, so that AMI can no longer be launched; the original ALPHA was rebuilt and
+  its root volume snapshotted first (`snap-035a68002d8114251`). New instances must
+  carry the `mongodb-owner` and `mongodb-env` tags or an SCP denies the launch.
 
 ---
 

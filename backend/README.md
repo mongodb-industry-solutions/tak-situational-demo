@@ -47,7 +47,7 @@ routers/
   telemetry.py       GET  /api/telemetry    speed/course/altitude derived from `track`
   systemai.py        POST /api/systemai     LEAFY-AI agent (Ollama | Anthropic gateway)
   ditto.py           GET  /api/ditto/qr     ATAK mesh-join QR + /identity
-  genymotion.py      paused — Simulate view device lifecycle
+  genymotion.py      Simulate view device lifecycle (probes reachability; start/stop when configured)
 ```
 
 ## Conventions

@@ -21,6 +21,27 @@ function collectById(events, t, { skipTombstones = true } = {}) {
   return [...byId.values()].filter((ev) => !(skipTombstones && ev._r === true));
 }
 
+// Where playback begins: the moment the first unit entered the mission. Before
+// that a mission is only waiting — for devices to boot, or for someone to pair
+// — and replaying it is dead air. Anything said or placed during the wait is
+// already on screen when playback starts. A mission no unit ever joined starts
+// at its own start.
+//
+// A simulated device reports its position while it is still being set up,
+// behind a cover. It has entered the mission when that setup finishes.
+function replayStart(timeline) {
+  const began = timeline?.started_at_ms ?? 0;
+  const first = timeline?.samples?.[0]?.b;
+  if (first == null) return began;
+  const ready = Object.values(timeline?.mission?.device_prep ?? {})
+    .map((d) => d?.at_ms)
+    .filter(Boolean);
+  const shown = ready.length ? Math.min(...ready) : first;
+  const start = Math.max(began, first, shown);
+  const end = timeline?.completed_at_ms;
+  return end ? Math.min(start, end) : start;
+}
+
 function collectList(events, t, { skipTombstones = true } = {}) {
   return (events ?? []).filter((ev) => ev.b <= t && !(skipTombstones && ev._r === true));
 }
@@ -41,7 +62,7 @@ export function useMissionReplay(missionId) {
         const data = await res.json();
         if (cancelled) return;
         setTimeline(data);
-        setT(data.started_at_ms ?? 0);
+        setT(replayStart(data));
       } catch (err) {
         if (!cancelled) setError(err.message);
       }
@@ -51,8 +72,8 @@ export function useMissionReplay(missionId) {
     };
   }, [missionId]);
 
-  const start = timeline?.started_at_ms ?? 0;
-  const end = timeline?.completed_at_ms ?? start;
+  const start = replayStart(timeline);
+  const end = Math.max(start, timeline?.completed_at_ms ?? start);
   const duration = Math.max(0, end - start);
 
   // Playback clock. Advancing by real elapsed time (rather than a fixed step)

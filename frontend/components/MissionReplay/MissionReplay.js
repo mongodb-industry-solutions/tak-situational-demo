@@ -119,6 +119,13 @@ export default function MissionReplay({ missionId }) {
   const { frame } = r;
   const progress = r.duration ? (r.elapsed / r.duration) * 100 : 0;
 
+  // Open the map where the mission took place. At the first instant of a replay
+  // nothing has been recorded yet, so without this it opens on the default
+  // location and the operator has to go looking.
+  const located = (docs) => (docs ?? []).find((d) => d.j != null && d.l != null);
+  const first = located(r.timeline.samples) ?? located(r.timeline.events?.mapitem);
+  const origin = first ? { lat: first.j, lng: first.l } : null;
+
   return (
     <div style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}>
 
@@ -149,7 +156,7 @@ export default function MissionReplay({ missionId }) {
             {mission.name}
           </span>
           <span style={{ ...MONO, color: palette.gray.base }}>
-            {formatDateTime(r.start)} · {formatDuration(r.start, r.end)}
+            {formatDateTime(mission.started_at_ms)} · {formatDuration(mission.started_at_ms, mission.completed_at_ms)}
           </span>
           <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 14 }}>
             {reportsEnabled && (
@@ -265,6 +272,7 @@ export default function MissionReplay({ missionId }) {
               photoFiles={frame.files}
               isStale={(tr) => r.t > (tr.o ?? 0)}
               readOnly
+              center={origin}
             />
           </div>
 

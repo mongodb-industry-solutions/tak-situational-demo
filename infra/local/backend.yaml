@@ -63,8 +63,8 @@ env:
   # scripts/setup.sh (they depend on the detected LAN IP).
   DITTO_APP_ID: 7a9f1c4e-2b6d-4f83-9c15-8e0d3a5b7f42
 
-  # The Simulate view is paused internal work (Genymotion-backed ATAK
-  # emulation). Off locally; enabled on Kanopy via environment/*.yaml.
+  # Simulated missions need Genymotion-backed ATAK devices, which only the
+  # internal deployment has. Off locally; enabled on Kanopy via environment/*.yaml.
   ENABLE_SIMULATE: "false"
 
   # ── Mission reports ───────────────────────────────────────────────────

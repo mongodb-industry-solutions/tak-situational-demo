@@ -20,7 +20,7 @@ _EVENT_COLLECTIONS = ("chat", "alert", "mapitem", "file")
 
 def _when(ms: int | None) -> str:
     if not ms:
-        return "—"
+        return "-"
     return datetime.fromtimestamp(ms / 1000, tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
@@ -28,7 +28,7 @@ def _duration(mission: dict) -> str:
     start = mission.get("started_at_ms")
     end = mission.get("completed_at_ms")
     if not start or not end:
-        return "—"
+        return "-"
     minutes, seconds = divmod(max(0, (end - start) // 1000), 60)
     return f"{minutes}m {seconds}s"
 
@@ -52,7 +52,15 @@ def build(mission: dict) -> bytes:
     chat = _events("chat", start, end)
     markers = _events("mapitem", start, end)
 
-    pdf = FPDF()
+    class Report(FPDF):
+        def normalize_text(self, text):
+            # The built-in fonts cover Latin-1 only, and mission text and chat
+            # are free-form. An unsupported character becomes "?".
+            return super().normalize_text(
+                text.encode("latin-1", "replace").decode("latin-1")
+            )
+
+    pdf = Report()
     pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
     pdf.set_font("Helvetica", "B", 16)
@@ -63,8 +71,8 @@ def build(mission: dict) -> bytes:
 
     pdf.set_font("Helvetica", "", 10)
     for label, value in (
-        ("Description", mission.get("description") or "—"),
-        ("Goal", mission.get("goal") or "—"),
+        ("Description", mission.get("description") or "-"),
+        ("Goal", mission.get("goal") or "-"),
         ("Started", _when(start)),
         ("Completed", _when(end)),
         ("Duration", _duration(mission)),
@@ -73,7 +81,7 @@ def build(mission: dict) -> bytes:
         pdf.set_font("Helvetica", "B", 10)
         pdf.cell(0, 6, label, new_x="LMARGIN", new_y="NEXT")
         pdf.set_font("Helvetica", "", 10)
-        pdf.multi_cell(0, 6, f"    {value}")
+        pdf.multi_cell(0, 6, f"    {value}", new_x="LMARGIN", new_y="NEXT")
 
     def section(title: str, rows: list[str]) -> None:
         pdf.ln(3)
@@ -84,7 +92,8 @@ def build(mission: dict) -> bytes:
             pdf.cell(0, 5, "None.", new_x="LMARGIN", new_y="NEXT")
             return
         for row in rows:
-            pdf.multi_cell(0, 5, row)
+            # Back to the left margin, or the next row has no width to wrap in.
+            pdf.multi_cell(0, 5, row, new_x="LMARGIN", new_y="NEXT")
 
     section(
         f"Alerts ({len(alerts)})",

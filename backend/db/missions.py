@@ -63,6 +63,10 @@ EVENT_COLLECTIONS = ("chat", "mapitem", "alert", "file")
 # an operator deleted. Must be non-empty: the ATAK plugin rejects an empty key.
 ARCHIVE_PEER_KEY = "COMMAND-ARCHIVE"
 
+# A device setup that has been "running" this long was orphaned by a restart
+# and may be taken over.
+DEVICE_PREP_STALE_MS = 6 * 60 * 1000
+
 # Actors are identified by the track document's `_id` — the CoT UID, which is
 # always present and unique per device. `d` (device UID) is carried alongside
 # for reference but is not guaranteed to be set on every PLI.
@@ -273,13 +277,68 @@ def archive_events() -> int:
     return total
 
 
-def create(name: str, description: str, goal: str, mode: str = MODE_REAL) -> dict:
+def claim_device_prep(mission_id: str, label: str) -> bool:
+    """Take ownership of setting a device up for this mission.
+
+    True for exactly one caller, so two polls — or two replicas — cannot both
+    reset the same device.
+    """
+    now = _now_ms()
+    key = f"device_prep.{label}"
+    result = _db.get_collection(MISSION).update_one(
+        {
+            "_id": mission_id,
+            "status": STATUS_ACTIVE,
+            "$or": [
+                {key: {"$exists": False}},
+                {
+                    f"{key}.state": "running",
+                    f"{key}.at_ms": {"$lt": now - DEVICE_PREP_STALE_MS},
+                },
+            ],
+        },
+        {"$set": {key: {"state": "running", "at_ms": now}}},
+    )
+    return result.modified_count == 1
+
+
+def finish_device_prep(
+    mission_id: str, label: str, ok: bool, synced_first: bool | None = None
+) -> None:
+    """Record how a device's setup ended. `synced_first` says whether it had to
+    take in the previous mission's archive before being cleared."""
+    _db.get_collection(MISSION).update_one(
+        {"_id": mission_id},
+        {
+            "$set": {
+                f"device_prep.{label}": {
+                    "state": "ready" if ok else "failed",
+                    "at_ms": _now_ms(),
+                    "synced_first": synced_first,
+                }
+            }
+        },
+    )
+
+
+def device_ready(mission: dict, label: str) -> bool:
+    """Whether a device's setup for this mission has finished, either way."""
+    state = ((mission.get("device_prep") or {}).get(label) or {}).get("state")
+    return state in ("ready", "failed")
+
+
+def create(
+    name: str,
+    description: str,
+    goal: str,
+    mode: str = MODE_REAL,
+    device_starts: dict | None = None,
+) -> dict:
     """Start a new mission. Callers must ensure none is active (see routers)."""
     reset_tracks()
     # Normally nothing: the previous mission archived its own events when it
-    # ended. This catches anything written since.
-    if mode == MODE_SIMULATED:
-        archive_events()
+    # ended. Anything found here was retired while the devices were off.
+    stale = archive_events() if mode == MODE_SIMULATED else 0
     now = _now_ms()
     doc = {
         "_id": str(uuid.uuid4()),
@@ -302,6 +361,11 @@ def create(name: str, description: str, goal: str, mode: str = MODE_REAL) -> dic
         # One AI conversation per mission, so LEAFY-AI's answers stay with the
         # operation they were given for — and are replayed with it.
         "ai_session_id": f"mission-{uuid.uuid4()}",
+        # Tells the device setup to let each device sync before clearing it.
+        "resync_devices": stale > 0,
+        # Where each simulated device starts, by label. The device setup puts it
+        # there before ATAK opens.
+        "device_starts": device_starts if mode == MODE_SIMULATED else None,
     }
     _db.get_collection(MISSION).insert_one(doc)
     return doc
@@ -348,9 +412,13 @@ def enforce_limits() -> str | None:
 
 def complete(mission_id: str) -> bool:
     """Close a mission. Returns False when it does not exist or is already closed."""
+    current = get(mission_id)
+    changes: dict = {"status": STATUS_COMPLETED, "completed_at_ms": _now_ms()}
+    if current and current.get("mode") == MODE_SIMULATED:
+        # Recorded, not held in memory, so a restart cannot leave them running.
+        changes["power_off_pending"] = True
     mission = _db.get_collection(MISSION).find_one_and_update(
-        {"_id": mission_id, "status": STATUS_ACTIVE},
-        {"$set": {"status": STATUS_COMPLETED, "completed_at_ms": _now_ms()}},
+        {"_id": mission_id, "status": STATUS_ACTIVE}, {"$set": changes}
     )
     if not mission:
         return False
@@ -364,6 +432,44 @@ def complete(mission_id: str) -> bool:
                 "could not archive events for %s", mission_id, exc_info=True
             )
     return True
+
+
+def power_off_due(grace_ms: int) -> int | None:
+    """When the mission whose devices are due to be powered off ended, if any.
+
+    Not until `grace_ms` after the mission ended, so the devices first receive
+    its archive.
+    """
+    doc = _db.get_collection(MISSION).find_one(
+        {
+            "power_off_pending": True,
+            "completed_at_ms": {"$lte": _now_ms() - grace_ms},
+        },
+        {"completed_at_ms": 1},
+        sort=[("completed_at_ms", -1)],
+    )
+    return doc["completed_at_ms"] if doc else None
+
+
+def last_archived() -> int | None:
+    """When the most recent simulated mission ended. A device must have seen an
+    archive at least that recent to start the next mission clean.
+
+    A time rather than a mission id, so deleting a mission does not make every
+    device look as if it had missed something.
+    """
+    doc = _db.get_collection(MISSION).find_one(
+        {"status": STATUS_COMPLETED, "mode": MODE_SIMULATED},
+        {"completed_at_ms": 1},
+        sort=[("completed_at_ms", -1)],
+    )
+    return doc["completed_at_ms"] if doc else None
+
+
+def clear_power_off() -> None:
+    _db.get_collection(MISSION).update_many(
+        {"power_off_pending": True}, {"$unset": {"power_off_pending": ""}}
+    )
 
 
 def set_favorite(mission_id: str, favorite: bool) -> bool:

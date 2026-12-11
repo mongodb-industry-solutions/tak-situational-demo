@@ -1,8 +1,11 @@
+import asyncio
 import logging
 import os
 
-import httpx
 from fastapi import APIRouter, HTTPException
+
+import device_prep
+from db import missions
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -15,12 +18,11 @@ logger = logging.getLogger(__name__)
 # instance id — so that's what we hand the browser too.
 #
 # Powering the instance on and off is optional and driven by a separate env var, the
-# instance id (GENYMOTION_PAAS_INSTANCE_<LABEL>). It is deliberately NOT the token: the
-# token is handed to the browser, and an instance id is an AWS identifier we would
-# rather not leak to every dashboard viewer. With the instance id set, POST calls
-# ec2:StartInstances and DELETE calls ec2:StopInstances. Without it, the device is
-# treated as always-on and those endpoints only manage the browser session — which is
-# how this runs until the Kanopy IRSA role is granted those two actions.
+# instance id (GENYMOTION_PAAS_INSTANCE_<LABEL>). It is configured apart from the
+# token even though the two hold the same value, so that power control can be left
+# off while the screen still works. With the instance id set, the instance is started
+# when a simulated mission needs it and stopped when that mission ends. Without it,
+# the device is treated as always-on.
 #
 # Credentials come from the default boto3 chain: the pod's IRSA role when deployed,
 # the ambient AWS profile when run locally. There is no static key anywhere.
@@ -39,7 +41,7 @@ DEVICES = {
 
 # How long a reachability probe may take before the device is reported not-yet-ready.
 # Short on purpose: GET is polled every few seconds by the player.
-_PROBE_TIMEOUT = float(os.environ.get("GENYMOTION_PROBE_TIMEOUT", "4"))
+_PROBE_TIMEOUT = float(os.environ.get("GENYMOTION_PROBE_TIMEOUT", "15"))
 
 # EC2 names mapped onto what the player understands. ONLINE is deliberately absent:
 # "the hypervisor says running" is not "the player can connect", so a `running`
@@ -53,6 +55,13 @@ _EC2_TO_STATE = {
     "terminated": "ERROR",
 }
 
+# How long the devices stay up after a mission ends, so they receive its
+# archive before they power off.
+_POWER_OFF_GRACE = float(os.environ.get("GENYMOTION_POWER_OFF_GRACE", "20"))
+
+# Keeps device setups from being garbage-collected mid-flight.
+_background: set[asyncio.Task] = set()
+
 # States from which StartInstances is legal. Anything else (pending, stopping,
 # shutting-down) is already in transition, and calling start would only error.
 _STARTABLE = {"stopped"}
@@ -61,9 +70,8 @@ _STARTABLE = {"stopped"}
 def configured_devices() -> list[str]:
     """Labels of devices with both a host and a token, in display order.
 
-    /api/features reports this so the Simulate view renders only devices that
-    actually exist. Production has ALPHA but no BRAVO yet; rendering BRAVO
-    there would show a panel that can never connect.
+    /api/features reports this so a simulated mission renders only devices
+    that actually exist, rather than a panel that can never connect.
     """
     return [label for label, d in DEVICES.items() if d["host"] and d["token"]]
 
@@ -138,20 +146,144 @@ def stopped_managed() -> tuple[bool, str | None]:
     return True, None
 
 
-def stop_managed() -> None:
-    """Power off every device this deployment manages.
+def stop_managed() -> bool:
+    """Power off every device this deployment manages. True if all were told to.
 
     Best-effort: a device without an instance id is assumed always-on and left
-    alone, and a failure to reach AWS is logged rather than raised. Called when a
-    mission ends, which must succeed even if the instances cannot be stopped.
+    alone, and a failure to reach AWS is logged rather than raised.
     """
+    ok = True
     for label, device in DEVICES.items():
         if not device.get("instance_id"):
             continue
         try:
             _transition(device["instance_id"], "stop_instances")
         except HTTPException as exc:
+            ok = False
             logger.warning("could not stop %s: %s", label, exc.detail)
+    return ok
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def power_off_if_due() -> None:
+    """Power the devices off once an ended mission's grace period has passed.
+
+    Called on a schedule. A failed stop is retried on the next call.
+    """
+    await asyncio.to_thread(_power_off_if_due)
+
+
+def _power_off_if_due() -> None:
+    if _in_simulated_mission():
+        # A new mission started in the meantime and is using them.
+        missions.clear_power_off()
+        return
+    ended = missions.power_off_due(int(_POWER_OFF_GRACE * 1000))
+    if not ended:
+        return
+    # Cancelling an emergency writes a new alert after the mission's archive.
+    # Retire it too, unless a mission that owns the live data has started.
+    if _park(ended) and not missions.active():
+        missions.archive_events()
+    if stop_managed():
+        missions.clear_power_off()
+
+
+def _park(ended_ms: int) -> bool:
+    """Have each device clean up after the mission and close ATAK.
+
+    Returns whether any device cancelled an emergency. The devices are done at
+    the same time: each takes a while, and they are costing money until stopped.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(item: tuple[str, dict]) -> bool:
+        label, device = item
+        try:
+            return device_prep.park(device, ended_ms)
+        except Exception:
+            logger.warning("could not park %s", label, exc_info=True)
+            return False
+
+    devices = [(k, d) for k, d in DEVICES.items() if d["host"] and d["token"]]
+    if not devices:
+        return False
+    with ThreadPoolExecutor(max_workers=len(devices)) as pool:
+        return any(list(pool.map(one, devices)))
+
+
+async def _prepare(
+    mission_id: str, label: str, device: dict, resync: bool, position: dict | None
+) -> None:
+    ok = False
+    synced_first = None
+    last_ended_ms = await asyncio.to_thread(missions.last_archived)
+    for attempt in (1, 2):
+        try:
+            synced_first = await asyncio.to_thread(
+                device_prep.prepare, device, resync, last_ended_ms, position
+            )
+            ok = True
+            break
+        except Exception:
+            logger.warning(
+                "could not prepare %s for the mission (attempt %s)",
+                label,
+                attempt,
+                exc_info=True,
+            )
+    await asyncio.to_thread(
+        missions.finish_device_prep, mission_id, label, ok, synced_first
+    )
+
+
+def _simulated_mission() -> dict | None:
+    """The active mission if it is a simulated one, else None."""
+    mission = missions.active()
+    if mission and mission.get("mode") == missions.MODE_SIMULATED:
+        return mission
+    return None
+
+
+def _in_simulated_mission() -> bool:
+    return _simulated_mission() is not None
+
+
+async def _power_state(device: dict) -> str | None:
+    """The EC2 state of a managed device, or None when it cannot be known.
+
+    None covers both an unmanaged device and AWS not answering. Either way the
+    caller falls back to asking the device itself.
+    """
+    if not device["instance_id"]:
+        return None
+    try:
+        return await asyncio.to_thread(_instance_state, device["instance_id"])
+    except HTTPException as exc:
+        logger.warning("could not read the instance state: %s", exc.detail)
+        return None
+
+
+async def _prepared(label: str, device: dict, mission: dict | None) -> bool:
+    """Whether a reachable device is ready to be shown.
+
+    Outside a simulated mission there is nothing to set up. Inside one, the
+    first poll to find the device reachable starts its setup, and the device is
+    withheld until that finishes. A setup that fails still releases the device:
+    a screen in the wrong state is more useful than none.
+    """
+    if not mission or missions.device_ready(mission, label):
+        return True
+    if await asyncio.to_thread(missions.claim_device_prep, mission["_id"], label):
+        resync = bool(mission.get("resync_devices"))
+        position = (mission.get("device_starts") or {}).get(label)
+        _spawn(_prepare(mission["_id"], label, device, resync, position))
+    return False
 
 
 def _transition(instance_id: str, action: str) -> None:
@@ -168,6 +300,29 @@ def _transition(instance_id: str, action: str) -> None:
     logger.info("EC2 %s issued for %s", action, instance_id)
 
 
+def _probe(host: str) -> bool:
+    """Blocking reachability check, run off the event loop.
+
+    The device answers, but a probe made from inside a request handler was
+    timing out while the same call outside one succeeded. Running it in a worker
+    thread takes it off the loop, and the longer budget covers a slow TLS
+    handshake on the device image's self-signed certificate.
+    """
+    try:
+        import httpx
+
+        with httpx.Client(timeout=_PROBE_TIMEOUT, verify=False) as client:
+            client.get(f"https://{host}/")
+        return True
+    except httpx.HTTPStatusError:
+        return True
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "Genymotion probe of %s failed: %s: %r", host, type(exc).__name__, exc
+        )
+        return False
+
+
 async def _reachable(host: str) -> bool:
     """Whether the instance is up far enough to serve its signalling endpoint.
 
@@ -177,13 +332,7 @@ async def _reachable(host: str) -> bool:
     answers at all, it is past boot. Any failure — connection refused, TLS error,
     timeout — means it is not ready, which is not an error worth raising.
     """
-    try:
-        async with httpx.AsyncClient(timeout=_PROBE_TIMEOUT, verify=True) as client:
-            await client.get(f"https://{host}/")
-        return True
-    except httpx.HTTPError as exc:
-        logger.info("Genymotion probe of %s failed: %s", host, exc)
-        return False
+    return await asyncio.to_thread(_probe, host)
 
 
 def _online(device: dict) -> dict:
@@ -194,22 +343,31 @@ def _online(device: dict) -> dict:
     }
 
 
-async def _state(device: dict) -> dict:
+async def _state(label: str, device: dict) -> dict:
     """The state the browser should see for a device.
 
-    ONLINE, with the connection fields, only when the signalling endpoint answers.
-    Otherwise the EC2 state when we can ask for it, and OFFLINE when we can't —
-    the instance is assumed always-on and simply isn't up.
+    ONLINE, with the connection fields, only when the signalling endpoint answers
+    and the device is set up for the mission. Otherwise the EC2 state when we can
+    ask for it, and OFFLINE when we can't — the instance is assumed always-on and
+    simply isn't up.
+
+    Everything that blocks — the database, AWS, the probe — runs off the event
+    loop, so a slow device cannot stall the other endpoints.
     """
+    power = await _power_state(device)
+    mission = await asyncio.to_thread(_simulated_mission)
+    if power == "stopped" and mission:
+        # Powered off by the previous mission after this one's view first asked.
+        await asyncio.to_thread(_transition, device["instance_id"], "start_instances")
+        return {"state": "BOOTING"}
+    if power and power != "running":
+        # A device that is shutting down still answers for a while.
+        return {"state": _EC2_TO_STATE.get(power, "UNKNOWN")}
     if await _reachable(device["host"]):
+        if not await _prepared(label.lower(), device, mission):
+            return {"state": "PREPARING"}
         return _online(device)
-    if device["instance_id"]:
-        return {
-            "state": _EC2_TO_STATE.get(
-                _instance_state(device["instance_id"]), "UNKNOWN"
-            )
-        }
-    return {"state": "OFFLINE"}
+    return {"state": "BOOTING" if power else "OFFLINE"}
 
 
 @router.post("/genymotion/device")
@@ -225,10 +383,14 @@ async def start_device(body: dict):
         raise HTTPException(400, "label required")
     device = _device(label)
 
-    if device["instance_id"] and _instance_state(device["instance_id"]) in _STARTABLE:
-        _transition(device["instance_id"], "start_instances")
+    if device["instance_id"]:
+        power = await asyncio.to_thread(_instance_state, device["instance_id"])
+        if power in _STARTABLE:
+            await asyncio.to_thread(
+                _transition, device["instance_id"], "start_instances"
+            )
 
-    state = await _state(device)
+    state = await _state(label, device)
     return {"label": label, **state}
 
 
@@ -241,19 +403,17 @@ async def device_state(label: str):
     polling; the connection fields are withheld until then so it cannot try to
     connect to a box that is not ready.
     """
-    return await _state(_device(label))
+    return await _state(label, _device(label))
 
 
 @router.delete("/genymotion/device")
 async def stop_device(label: str):
-    """End the browser session, and power the instance off if we manage it.
+    """Disconnect a browser session. Does not power the instance off.
 
-    With an instance id configured this calls ec2:StopInstances. Without one it
-    only validates the label, so an unknown device is still a misconfiguration
-    rather than a silent success, and the instance is left running.
+    The instance is shared by every viewer of the mission, so one tab closing —
+    or one stale tab reloading — must not shut it down for the others. The
+    mission ending is what powers the devices off, and that path does not come
+    through here.
     """
-    device = _device(label)
-    if device["instance_id"]:
-        _transition(device["instance_id"], "stop_instances")
-        return {"ok": True, "state": "STOPPING"}
-    return {"ok": True, "state": "STOPPED"}
+    _device(label)  # an unknown label is a misconfiguration, not a silent success
+    return {"ok": True, "state": "DISCONNECTED"}

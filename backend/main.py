@@ -51,15 +51,14 @@ async def _enforce_mission_limits() -> None:
     while True:
         await asyncio.sleep(15)
         try:
-            reason = missions_db.enforce_limits()
+            reason = await asyncio.to_thread(missions_db.enforce_limits)
+            if reason:
+                log.info("mission auto-completed: %s", reason)
+            # However the mission ended — here, or from the Complete button —
+            # this is what powers its devices off. The browser may be closed.
+            await genymotion.power_off_if_due()
         except Exception:
             log.warning("mission limit check failed", exc_info=True)
-            continue
-        if reason:
-            log.info("mission auto-completed: %s", reason)
-            # The browser may already be closed, so it cannot stop the devices.
-            # Same power-off the Complete button triggers.
-            genymotion.stop_managed()
 
 
 app = FastAPI(title="TAK Situational Demo", lifespan=lifespan)
@@ -115,7 +114,7 @@ async def api_features():
         # gate, so an unconfigured deployment never shows a view that cannot
         # connect to anything.
         "simulate": _truthy(os.getenv("ENABLE_SIMULATE", "true")) and bool(devices),
-        # Which emulated devices exist (e.g. ["alpha"]). The Simulate view
+        # Which emulated devices exist (e.g. ["alpha"]). A simulated mission
         # renders only these rather than assuming both ALPHA and BRAVO.
         "simulateDevices": devices,
         # Mission reports. False when no object store is configured, so the

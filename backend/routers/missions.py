@@ -37,6 +37,11 @@ def _detail(mission: dict) -> dict:
 
 
 # ── Create / read ──────────────────────────────────────────────────────────
+class Position(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
 class CreateMissionRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     description: str = Field(default="", max_length=2000)
@@ -44,6 +49,9 @@ class CreateMissionRequest(BaseModel):
     # Optional so older clients keep working. The wizard only offers `simulated`
     # where the deployment can actually drive emulated devices.
     mode: str = Field(default=missions.MODE_REAL)
+    # Where each simulated device starts, by device label. Without it a device
+    # starts wherever its GPS was last left.
+    device_starts: dict[str, Position] | None = None
 
 
 @router.post("/missions", status_code=201)
@@ -59,22 +67,27 @@ def create_mission(body: CreateMissionRequest):
         raise HTTPException(status_code=400, detail="Mission name cannot be empty")
     if body.mode not in missions.MODES:
         raise HTTPException(status_code=400, detail="Unknown mission mode")
-    # A simulated mission boots the instances itself, so they must be stopped
-    # first. Otherwise it would attach to whatever a previous session left running.
+    # A simulated mission needs its devices reachable. Stopped is the normal case —
+    # the view powers them on. Already running is fine too: the view connects to
+    # them rather than refusing, so a mission can be started to look at devices
+    # that are already up.
     if body.mode == missions.MODE_SIMULATED:
         try:
-            stopped, label = genymotion.stopped_managed()
+            genymotion.stopped_managed()
         except HTTPException as exc:
             raise HTTPException(
                 status_code=503, detail=f"Could not check the devices: {exc.detail}"
             ) from exc
-        if not stopped:
-            raise HTTPException(
-                status_code=409,
-                detail=f"The simulated devices must be stopped before a mission starts ({label} is still running).",
-            )
     doc = missions.create(
-        name, body.description.strip(), body.goal.strip(), mode=body.mode
+        name,
+        body.description.strip(),
+        body.goal.strip(),
+        mode=body.mode,
+        device_starts={
+            label: position.model_dump()
+            for label, position in (body.device_starts or {}).items()
+            if label in genymotion.DEVICES
+        },
     )
     return _detail(doc)
 
@@ -164,10 +177,8 @@ def complete_mission(mission_id: str):
         raise HTTPException(status_code=404, detail="Mission not found")
     if not missions.complete(mission_id):
         raise HTTPException(status_code=409, detail="Mission is not active")
-    # A simulated mission's instances cost money while they run, and the presenter
-    # may never hit Stop. Power them off here so ending the mission ends the bill.
-    if mission.get("mode") == missions.MODE_SIMULATED:
-        genymotion.stop_managed()
+    # A simulated mission's devices are powered off by the scheduled sweep in
+    # main.py, shortly after this.
     return _detail(missions.get(mission_id))
 
 

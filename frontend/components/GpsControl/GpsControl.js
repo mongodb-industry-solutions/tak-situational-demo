@@ -4,13 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { palette } from "@leafygreen-ui/palette";
 import { PATTERNS, PATTERN_ORDER } from "./patterns";
 
-export const GPS_PRESETS = [
-  { label: "Camp Pendleton", lat: 33.3772, lng: -117.5277 },
-  { label: "Fort Bragg", lat: 35.1395, lng: -79.0063 },
-  { label: "Pentagon", lat: 38.8719, lng: -77.0563 },
-  { label: "Quantico", lat: 38.5218, lng: -77.3764 },
-];
-
 // Inject a GPS fix into a connected Genymotion device. Message format read from the
 // player bundle: channel "gps", messages ["set latitude X", "set longitude Y", …, "enable"].
 export function sendGps(renderer, lat, lng, opts = {}) {
@@ -31,8 +24,14 @@ export function sendGps(renderer, lat, lng, opts = {}) {
   }
 }
 
-export default function GpsControl({ label, renderer, preset, pattern = "wander", onPattern = null, others = [], onPosition = null }) {
+// `placed` says the device is already where it should be — the backend put it
+// at `preset` before it was shown, and it may have moved since. `current` is
+// where it was last seen, if known.
+export default function GpsControl({ label, renderer, preset, placed = false, current = null, pattern = "wander", onPattern = null, others = [], onPosition = null }) {
   const active = !!renderer;
+  const adoptedRef = useRef(false);
+  const currentRef = useRef(current);
+  useEffect(() => { currentRef.current = current; }, [current]);
   const [moving, setMoving] = useState(false);
   const moveRef = useRef(null);
   const walkRef = useRef({ lat: preset.lat, lng: preset.lng, bearing: 45 });
@@ -61,16 +60,40 @@ export default function GpsControl({ label, renderer, preset, pattern = "wander"
     onPosition?.({ lat, lng });
   }, [renderer, onPosition]);
 
+  // The effect below must run only when the device connects or its preset
+  // changes. `placeAt` is rebuilt on every parent render, so it is reached
+  // through a ref: as a dependency it re-ran the effect constantly, which reset
+  // the walk to the preset before every step and kept a moving device pinned
+  // to its start.
+  const placeAtRef = useRef(placeAt);
+  useEffect(() => { placeAtRef.current = placeAt; }, [placeAt]);
+  const onPositionRef = useRef(onPosition);
+  useEffect(() => { onPositionRef.current = onPosition; }, [onPosition]);
+  const placedRef = useRef(placed);
+  useEffect(() => { placedRef.current = placed; }, [placed]);
+
   // Drop the device onto its preset as soon as it connects, so ATAK gets a fix and
-  // leaves the globe view. Also re-runs when the preset changes — that is how the
-  // location swap moves a device that is already connected. The delay lets ATAK's
-  // map settle after connect; it is harmless on a later swap.
+  // leaves the globe view. Also re-runs if the preset changes while connected.
+  // The delay lets ATAK's map settle after connect.
+  //
+  // A device the backend has already placed is adopted where it is instead: the
+  // first connect only notes its position, so a reload or a second browser
+  // joining does not send it back to the start.
   useEffect(() => {
-    if (!active) { stopMoving(); return; }
+    if (!active) { stopMoving(); adoptedRef.current = false; return; }
+    const first = !adoptedRef.current;
+    adoptedRef.current = true;
+    if (first && placedRef.current) {
+      const at = currentRef.current ?? preset;
+      walkRef.current = { ...walkRef.current, lat: at.lat, lng: at.lng };
+      onPositionRef.current?.({ lat: at.lat, lng: at.lng });
+      return;
+    }
     walkRef.current = { ...walkRef.current, lat: preset.lat, lng: preset.lng };
-    const t = setTimeout(() => placeAt(preset.lat, preset.lng), 2500);
+    const t = setTimeout(() => placeAtRef.current(preset.lat, preset.lng), 2500);
     return () => clearTimeout(t);
-  }, [active, preset.lat, preset.lng, placeAt, stopMoving]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, preset.lat, preset.lng]);
 
   useEffect(() => () => { if (moveRef.current) clearInterval(moveRef.current); }, []);
 
@@ -99,35 +122,13 @@ export default function GpsControl({ label, renderer, preset, pattern = "wander"
       gap: 6,
       opacity: active ? 1 : 0.5,
     }}>
-      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6 }}>
+      <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 4 }}>
         <span style={{ color: palette.gray.light1, fontFamily: "monospace", fontSize: 10, fontWeight: 700 }}>
           {label} GPS
         </span>
-        <span style={{ color: active ? "#22c55e" : palette.gray.dark1, fontFamily: "monospace", fontSize: 10 }}>
+        <span style={{ color: active ? "#22c55e" : palette.gray.dark1, fontFamily: "monospace", fontSize: 10, marginRight: 4 }}>
           {active ? "●" : "○"}
         </span>
-        {GPS_PRESETS.map((p) => (
-          <button
-            key={p.label}
-            onClick={() => placeAt(p.lat, p.lng)}
-            disabled={!active}
-            style={{
-              backgroundColor: palette.gray.dark2,
-              border: `1px solid ${palette.gray.dark1}`,
-              borderRadius: 4,
-              color: palette.gray.light1,
-              fontFamily: "monospace",
-              fontSize: 10,
-              padding: "3px 8px",
-              cursor: active ? "pointer" : "not-allowed",
-            }}
-          >
-            {p.label}
-          </button>
-        ))}
-      </div>
-
-      <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
         {PATTERN_ORDER.map((key) => (
           <button
             key={key}

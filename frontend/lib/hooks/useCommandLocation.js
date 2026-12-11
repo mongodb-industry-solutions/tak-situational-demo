@@ -32,6 +32,17 @@ function locate() {
   return pending;
 }
 
+// The command center's location for a one-off decision, such as where a new
+// mission's devices start. Gives up after `waitMs` — a permission prompt left
+// unanswered would otherwise hold the caller forever — but a late answer is
+// still cached for the hook below.
+export function commandLocation(waitMs = 3000) {
+  return Promise.race([
+    locate(),
+    new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
+  ]);
+}
+
 export function useCommandLocation() {
   const [location, setLocation] = useState(cached === undefined ? null : cached);
   useEffect(() => {

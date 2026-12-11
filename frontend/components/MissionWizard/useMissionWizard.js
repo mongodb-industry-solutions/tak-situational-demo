@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { useFeatures } from "@/lib/hooks/useFeatures";
 import { useMission } from "@/lib/hooks/useMission";
+import { commandLocation } from "@/lib/hooks/useCommandLocation";
+import { deviceStarts } from "@/lib/deviceStart";
 
 // Drives the start-a-mission flow:
 //
@@ -18,7 +20,13 @@ const ACTOR_POLL_MS = 3000;
 
 export function useMissionWizard() {
   const { startMission } = useMission();
-  const canSimulate = useFeatures()?.simulate === true;
+  const features = useFeatures();
+  const canSimulate = features?.simulate === true;
+  // Ask for the location as soon as the wizard opens, so the answer is usually
+  // in hand by the time the form is filled in.
+  useEffect(() => {
+    commandLocation().catch(() => {});
+  }, []);
   const [step, setStep] = useState("choose");
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -75,7 +83,13 @@ export function useMissionWizard() {
     setBusy(true);
     setError(null);
     try {
-      const created = await startMission({ name, description, goal, mode });
+      // Simulated devices are placed by the backend before they are shown, so
+      // it has to be told where when the mission is created.
+      const deviceStartsAt =
+        mode === "simulated"
+          ? deviceStarts(features?.simulateDevices ?? [], await commandLocation())
+          : undefined;
+      const created = await startMission({ name, description, goal, mode, deviceStarts: deviceStartsAt });
       setMission(created);
       setStep("join");
     } catch (err) {
@@ -83,7 +97,7 @@ export function useMissionWizard() {
     } finally {
       setBusy(false);
     }
-  }, [startMission, name, description, goal, mode]);
+  }, [startMission, name, description, goal, mode, features]);
 
   return {
     step,

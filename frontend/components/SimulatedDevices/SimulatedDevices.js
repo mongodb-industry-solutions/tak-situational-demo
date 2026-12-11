@@ -2,8 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useState } from "react";
-import GpsControl, { GPS_PRESETS } from "@/components/GpsControl/GpsControl";
+import GpsControl from "@/components/GpsControl/GpsControl";
 import { useFeatures } from "@/lib/hooks/useFeatures";
+import { useMission } from "@/lib/hooks/useMission";
+import { deviceStart } from "@/lib/deviceStart";
 import { palette } from "@leafygreen-ui/palette";
 
 const GenymotionEmulator = dynamic(
@@ -11,22 +13,12 @@ const GenymotionEmulator = dynamic(
   { ssr: false, loading: () => <DeviceSkeleton /> }
 );
 
-// Both devices start in the same area, a few hundred metres apart, so they read
-// as one team. The preset is the fallback; a simulated mission overrides it with
-// the command center's own location once the browser can provide one.
-const ALPHA_START = GPS_PRESETS[0];
-const BRAVO_START = {
-  label: GPS_PRESETS[0].label,
-  lat: GPS_PRESETS[0].lat + 0.004,
-  lng: GPS_PRESETS[0].lng + 0.004,
-};
-
 // Every device this view knows how to drive. Which ones actually render comes
 // from the backend (/api/features → simulateDevices): only devices with a
 // configured Genymotion host and token.
 const DEVICE_CONFIG = {
-  alpha: { callsign: "ALPHA", title: "FIELD DEVICE — ALPHA", preset: ALPHA_START },
-  bravo: { callsign: "BRAVO", title: "FIELD DEVICE — BRAVO", preset: BRAVO_START },
+  alpha: { callsign: "ALPHA", title: "FIELD DEVICE — ALPHA" },
+  bravo: { callsign: "BRAVO", title: "FIELD DEVICE — BRAVO" },
 };
 
 function DeviceSkeleton() {
@@ -51,14 +43,36 @@ export default function SimulatedDevices({ origin = null }) {
   useEffect(() => {
     setStartSignal(1);
   }, []);
-  // One pattern for both devices, and each device's live position so "approach
-  // nearest" and the location swap have something to work with.
-  const [pattern, setPattern] = useState("wander");
+  // Each device's own movement pattern, and its live position so "approach
+  // nearest" has something to aim at.
+  const [patterns, setPatterns] = useState({});
   const [positions, setPositions] = useState({});
-  // Set by the swap button. `nonce` changes every click, so swapping back to a
-  // position a device already held still registers as a change.
-  const [swapped, setSwapped] = useState({});
   const features = useFeatures();
+  const { active } = useMission();
+
+  // Where each device was when this page loaded, by callsign. A page opened
+  // partway through a mission — a reload, or a second browser joining — must
+  // pick the devices up where they are, not send them back to the start.
+  const [lastKnown, setLastKnown] = useState(null);
+  const missionId = active?._id;
+  useEffect(() => {
+    if (!missionId) return;
+    let cancelled = false;
+    fetch(`/api/tracks?mission_id=${encodeURIComponent(missionId)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : []))
+      .catch(() => [])
+      .then((tracks) => {
+        if (cancelled) return;
+        const byCallsign = {};
+        for (const t of tracks) {
+          if (t.j != null && t.l != null) byCallsign[t.e || t.c] = { lat: t.j, lng: t.l };
+        }
+        setLastKnown(byCallsign);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [missionId]);
 
   const devices = useMemo(
     () => (features?.simulateDevices ?? []).filter((d) => DEVICE_CONFIG[d]),
@@ -72,37 +86,21 @@ export default function SimulatedDevices({ origin = null }) {
     []
   );
 
-  const presetFor = (d) => {
-    const base = DEVICE_CONFIG[d].preset;
-    if (!origin) return base;
-    // Keep the two devices apart even when they share an origin, or they stack
-    // on one coordinate and read as a single unit.
-    const spread = d === "bravo" ? 0.004 : 0;
-    return { label: "Command center", lat: origin.lat + spread, lng: origin.lng + spread };
+  // The mission records where each device starts, and the backend has already
+  // put it there. A mission from before that was recorded falls back to working
+  // it out here, which is also what places the device.
+  const startFor = (d) => {
+    const recorded = active?.device_starts?.[d];
+    return recorded ? { label: "Mission start", ...recorded } : deviceStart(d, origin);
   };
+  const placedByBackend = (d) =>
+    !!active?.device_starts?.[d] && active?.device_prep?.[d]?.state !== "failed";
 
   return (
     <div style={{
       width: 620, flexShrink: 0, display: "flex", flexDirection: "column", gap: 12,
       minHeight: 0, paddingRight: 16, borderRight: `1px solid ${palette.gray.dark2}`,
     }}>
-      <button
-        onClick={() => {
-          // Exchange the two devices' positions. Each control reads its preset
-          // change and drops the device there.
-          const [a, b] = devices;
-          if (!a || !b || !positions[a] || !positions[b]) return;
-          setSwapped((prev) => ({ [a]: positions[b], [b]: positions[a], nonce: (prev.nonce ?? 0) + 1 }));
-        }}
-        style={{
-          backgroundColor: palette.gray.dark2, border: `1px solid ${palette.gray.dark1}`, borderRadius: 6,
-          color: palette.gray.light1, fontFamily: "monospace", fontSize: 11, fontWeight: 700,
-          padding: "6px 12px", cursor: "pointer", letterSpacing: "0.05em", flexShrink: 0,
-        }}
-      >
-        ⇄ SWAP LOCATIONS
-      </button>
-
       {devices.map((d) => {
         const cfg = DEVICE_CONFIG[d];
         return (
@@ -117,9 +115,11 @@ export default function SimulatedDevices({ origin = null }) {
             <GpsControl
               label={cfg.callsign}
               renderer={renderers[d] ?? null}
-              preset={swapped[d] ?? presetFor(d)}
-              pattern={pattern}
-              onPattern={setPattern}
+              preset={startFor(d)}
+              placed={placedByBackend(d)}
+              current={lastKnown?.[cfg.callsign] ?? null}
+              pattern={patterns[d] ?? "wander"}
+              onPattern={(next) => setPatterns((prev) => ({ ...prev, [d]: next }))}
               others={devices.filter((o) => o !== d).map((o) => positions[o]).filter(Boolean)}
               onPosition={(pos) => setPositions((prev) => ({ ...prev, [d]: pos }))}
             />

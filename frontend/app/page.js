@@ -48,7 +48,7 @@ export default function Home() {
           {/* CENTRE — flex-1, map + AI chat stacked */}
           <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: "12px" }}>
             <div style={{ flex: 1, minHeight: 0, borderRadius: "6px", overflow: "hidden", position: "relative", zIndex: 0 }}>
-              <Map callsigns={callsigns} center={origin} />
+              <Map callsigns={callsigns} center={active?.device_starts?.alpha ?? origin} />
             </div>
             <AiChatPanel callsigns={callsigns} />
           </div>

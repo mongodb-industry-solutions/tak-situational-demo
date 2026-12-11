@@ -132,6 +132,28 @@ dashboard-only (no pre/post images, not in the DataBridge).
   `track` change stream.
 - **Deleting a mission** removes the mission, its samples and its AI session —
   never the synced collections, which would tombstone them onto devices.
+- **A simulated mission retires its events when it ends**, and again when one
+  starts, so emulated devices begin empty. `missions.archive_events()` replaces
+  every live `chat`/`mapitem`/`alert`/`file` document with a tombstone written
+  as `COMMAND-ARCHIVE`, keeping `b`. Anything that reads a mission's history
+  (timeline, report, assistant) must use `missions.recorded()`, not
+  `{ "_r": False }`, or archived events vanish from replay. Real missions never
+  archive.
+- **Simulated devices are set up by the backend**, in `backend/device_prep.py`,
+  through each instance's HTTP API: GPS set to the mission's `device_starts`,
+  landscape, ATAK data cleared, locked to ATAK, map locked on the device and
+  zoomed in. When the mission ends each device is parked (`device_prep.park`):
+  any emergency switched off, ATAK unlocked and closed. `GET /api/genymotion/device`
+  reports `PREPARING` until it finishes. See
+  `docs/adr/0002-simulated-device-setup.md`.
+- **One operator at a time on the deployment** (`SINGLE_SESSION=true`): a
+  running mission belongs to the browser that started it and everyone else gets
+  a wait screen (`components/DemoGate`), unless they join with the mission's
+  resume code (`POST /api/missions/resume`, "Share access" in the navbar). Off
+  in development. See `docs/adr/0003-one-operator-at-a-time.md`.
+- **Markers placed on an ATAK device sync only with the plugin's Auto Sync on**
+  (Tools > Ditto > play). It is on in the saved device images. With it off, a
+  marker stays local until it is sent to the "Ditto" contact.
 - Frontend: the gate is `components/MissionWizard`; live panels read their scope
   from `useMission()` (`lib/hooks/useMission.js`) and pass `?mission_id=`. The
   replay player is `/missions/[id]` (`components/MissionReplay`).
@@ -141,7 +163,13 @@ dashboard-only (no pre/post images, not in the DataBridge).
 - Routes in `backend/routers/`, registered with `app.include_router(..., prefix="/api")`.
 - Use the existing `MongoDBConnector` singleton: `from db.mdb import db as _db`.
   Don't instantiate it again.
-- Always filter `{ "_r": False }`.
+- Always filter `{ "_r": False }` — except when reading a mission's history,
+  which uses `missions.recorded()` (see Missions).
+- **A route handler that only does blocking work is a plain `def`**, not
+  `async def`. pymongo and boto3 are synchronous; inside an `async def` they
+  hold the event loop and every other request queues behind them. FastAPI runs
+  a plain `def` on its thread pool. A handler that must be `async` wraps its
+  blocking calls in `asyncio.to_thread` (see `routers/genymotion.py`).
 - Serialise `ObjectId` → `str(doc["_id"])` before returning JSON.
 - **Import optional deps lazily** inside the function that needs them
   (`boto3`, `anthropic`, `qrcode`, `httpx`). The same image runs in environments
@@ -178,7 +206,8 @@ make verify       # smoke test incl. MongoDB -> Ditto round-trip
 make rebuild      # rebuild images + restart after a code change
 make soft-reset   # rebuild Ditto + app only (keeps Ops Manager)
 make pair         # print ATAK pairing values
-make lint         # ruff, as CI runs it
+make lint         # ruff check + format check, as CI runs them
+make format       # rewrite the backend in ruff's format
 ```
 
 Key gotchas when editing infra:
@@ -212,27 +241,35 @@ APKs, and the ATAK CIV SDK checkout. **Never** move anything from there into
   generates. Pairing targets the Big Peer ingress on the non-privileged `:8000`,
   because some macOS/Docker setups reset inbound LAN connections to `:80`/`:443`.
   See `docs/RUN_LOCAL.md#pairing-an-atak-device`.
-- **Missions are new and not yet verified end-to-end.** The API, the write gate
-  and the replay player are built, lint/build clean, and the stack serves them —
-  but the full flow has not been run against a real device. The two things to
-  watch are the **recorder** (does `mission_track_sample` fill from a paired
-  device?) and the **wizard → live → complete → replay** walkthrough. Replay
-  with _moving_ units needs a real device; chat/markers replay without one. See
-  the Missions section above and
-  `docs/troubleshooting.md#missions`.
+- **Missions are verified with emulated devices, not with a physical one.** The
+  wizard → live → complete → replay walkthrough, the recorder, and replay with
+  moving units were run repeatedly on the development run against the two
+  Genymotion devices (2026-12). A real phone on the self-hosted stack has not
+  been through it. See `docs/troubleshooting.md#missions`.
 - **Attachments are ephemeral locally** (Big Peer in-memory backend) — photo
   thumbnails are lost when the API pod restarts.
-- **`/simulate` + `routers/genymotion.py` drive Genymotion PaaS EC2 instances.**
-  The backend probes the signalling endpoint and reports `ONLINE` only once it
-  answers. It calls `ec2:StartInstances`/`StopInstances` only when
-  `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set, using the default AWS credential
-  chain — so it works locally with an AWS profile, and on Kanopy through the
-  dedicated `tak-situational-demo-irsa` role, which staging already references.
-  The shared role was deliberately not widened. Hidden unless
-  `ENABLE_SIMULATE=true`. ALPHA (`i-06e01625d532c2807`) and BRAVO
-  (`i-0e9cd2a3e5f1d8645`) are both provisioned in `us-east-1` on the Android 16
-  AMI. The Android 15 grant was deleted by its issuer, so that AMI can no longer
-  be launched.
+- **Simulated missions work on the development run; the deployment is
+  untested.** None of the mission work has been deployed to Kanopy. Known to be
+  outstanding there: `GENYMOTION_PAAS_INSTANCE_{ALPHA,BRAVO}` in the Kanopy
+  secret, and confirming the deployment's outbound address is on the device
+  instances' security group — the backend must reach each device on 443. See
+  `docs/INTERNAL_DEPLOY_MAINTENANCE.md` (step 3 and Known limitations).
+- **The simulated devices** are ALPHA (`i-06e01625d532c2807`) and BRAVO
+  (`i-0e9cd2a3e5f1d8645`), `us-east-1`, on the Android 16 AMI; the Android 15
+  grant was deleted by its issuer. Their set-up state is saved as images named
+  `tak-situational-demo-{alpha,bravo}-atak-<date>` — retake them after changing
+  anything on a device by hand. The backend powers the instances only when
+  `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set, through the default AWS credential
+  chain: an AWS profile on the development run, the dedicated
+  `tak-situational-demo-irsa` role on Kanopy.
+- **The device-screen token doubles as the device API password.** Every
+  dashboard viewer receives it, and that API can run shell commands on the
+  emulator. Only the instances' security group limits who can use it.
+- **Report download has not been re-checked end to end** since the report
+  fixes of 2026-12. The development run has no report storage configured, so
+  only PDF generation was exercised.
+- **No automated tests.** Changes are checked by lint, the image builds, and by
+  hand.
 - `FilePanel`, `AlertPanel`, `TelemetryPanel` JSX components are not rendered by
   any page — only their hooks are reused (`useFilePanel` by `ChatPanel`).
 - Queryable Encryption: talk-track only, demonstrated live in Compass/Atlas UI.

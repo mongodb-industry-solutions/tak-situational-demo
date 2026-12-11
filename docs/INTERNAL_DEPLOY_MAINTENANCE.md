@@ -9,7 +9,7 @@ provisioned from outside the company:
 - **MongoDB Atlas** + a **Ditto Cloud** Big Peer with the MongoDB Connector
 - the internal **LLM gateway** for the AI panel
 - a private **S3** object holding the Ditto mesh-join QR
-- **Genymotion PaaS** instances for the Simulate view
+- **Genymotion PaaS** instances, the emulated devices of a simulated mission
 
 If you just want to run the demo, use the self-hosted path instead —
 [`RUN_LOCAL.md`](RUN_LOCAL.md) — which needs no accounts at all.
@@ -31,8 +31,15 @@ make dev-down
 
 `backend/.env` is gitignored. Fill in the Atlas connection string, the Ditto
 Cloud host and API key, the S3 asset settings, and the LLM gateway block from
-`backend/.env.example`. Set `ENABLE_SIMULATE="true"` and the `GENYMOTION_PAAS_*`
-values to exercise the Simulate view.
+`backend/.env.example`. Set the `GENYMOTION_PAAS_*` values to run simulated
+missions.
+
+Leave `SINGLE_SESSION` unset here. The deployment sets it so only one person can
+use the demo at a time; a development run is meant to be opened from several
+machines at once.
+
+Mission reports need the `REPORT_S3_*` block as well. Without it the report
+button is hidden.
 
 ### AWS credentials
 
@@ -54,10 +61,12 @@ The profile defaults to `dittocloud`. Pick another with
    `arn:aws:s3:::industry-solutions-demos/industry/mobile/*` to serve the
    mesh-join QR, and `ec2:StartInstances`, `ec2:StopInstances` and
    `ec2:DescribeInstances` to power the Genymotion instances. Without the EC2
-   actions the dashboard still runs; start/stop returns a 503.
+   actions the dashboard still runs, but a simulated mission cannot start. For
+   reports it also needs `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject`
+   on the reports prefix.
 
-Sessions expire. When the QR or the device start begins failing with a
-credentials error, run `aws sso login --profile dittocloud` again.
+Sessions expire. When the QR fails, or starting a simulated mission answers
+"Could not check the devices", run `aws sso login --profile dittocloud` again.
 
 ---
 
@@ -163,10 +172,36 @@ connector is **not** declarative (unlike the self-hosted `BigPeerDataBridge`).
 
 ### 3. Android devices
 
-Identical to the local path except the devices point at Ditto Cloud instead of
-your Big Peer, so cloud sync stays **on**. See
+**Real devices.** Identical to the local path except the devices point at Ditto
+Cloud instead of your Big Peer, so cloud sync stays **on**. See
 [`RUN_LOCAL.md`](RUN_LOCAL.md#pairing-an-atak-device) for ATAK CIV install, the
-plugin APK, and permissions.
+plugin APK, permissions, and turning on the plugin's Auto Sync — without which
+markers placed on a device stay on it.
+
+**Simulated devices.** Optional. Two Genymotion PaaS instances, ALPHA and BRAVO,
+stand in for phones in a simulated mission. They sync through Ditto Cloud like
+any other device. The backend starts them with the mission, sets them up, and
+stops them when it ends; see [ADR 0001](adr/0001-genymotion-instance-lifecycle.md)
+and [ADR 0002](adr/0002-simulated-device-setup.md).
+
+A device built from scratch needs three things done on it once, by hand: ATAK
+CIV and the plugin installed, the device paired, and Auto Sync turned on. The
+backend applies everything else on the device's first mission. A device
+launched from the saved images
+(`tak-situational-demo-{alpha,bravo}-atak-<date>`) needs none of it.
+
+Three things outside this repo also have to hold:
+
+- **The backend can reach each device on port 443.** It probes the device there
+  and drives its HTTP API. The instances' security group admits a short list of
+  addresses, and the deployment's outbound address has to be on it.
+- **The presenter's browser can reach each device** on 443 and the WebRTC ports
+  (51000–51100), and has accepted its certificate. The image serves a
+  self-signed one: open `https://<device-host>` once, proceed past the warning,
+  and cancel the sign-in prompt that follows.
+- **The secret holds the instance ids**, `GENYMOTION_PAAS_INSTANCE_ALPHA` and
+  `GENYMOTION_PAAS_INSTANCE_BRAVO`. Without them the backend treats the
+  instances as always running and never powers them on or off.
 
 ### 4. Mesh-join QR in S3
 
@@ -219,7 +254,11 @@ helm ksec set tak-situational-demo \
   LLM_MODEL="claude-opus-4-7" \
   CARTO_API_KEY="<carto-key>" \
   GENYMOTION_PAAS_HOST_ALPHA="<host>" \
-  GENYMOTION_PAAS_TOKEN_ALPHA="<instance-id>"
+  GENYMOTION_PAAS_TOKEN_ALPHA="<instance-id>" \
+  GENYMOTION_PAAS_INSTANCE_ALPHA="<instance-id>" \
+  GENYMOTION_PAAS_HOST_BRAVO="<host>" \
+  GENYMOTION_PAAS_TOKEN_BRAVO="<instance-id>" \
+  GENYMOTION_PAAS_INSTANCE_BRAVO="<instance-id>"
 ```
 
 Verify: `helm ksec list tak-situational-demo`
@@ -264,8 +303,14 @@ Push to `staging`.
 | `DITTO_URL_EP`, `DITTO_API_KEY`              | secret       | Big Peer attachment proxy                                                |
 | `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`   | secret       | AI panel                                                                 |
 | `S3_ASSET_BUCKET` / `_KEY` / `_REGION`       | plain values | Mesh-join QR; creds via IRSA                                             |
+| `REPORT_S3_BUCKET` / `_PREFIX` / `_REGION`   | plain values | Where mission reports are stored; creds via IRSA. Unset hides the report button. |
 | `GENYMOTION_PAAS_{HOST,TOKEN}_{ALPHA,BRAVO}` | secret       | BRAVO marked `optional: true`                                            |
-| `ENABLE_SIMULATE`                            | `"true"`     | Shows the Simulate view. Reported to the browser by `GET /api/features`. |
+| `GENYMOTION_PAAS_INSTANCE_{ALPHA,BRAVO}`     | secret       | Optional. Set, the backend powers the instance on and off with the mission. |
+| `ENABLE_SIMULATE`                            | `"true"`     | Offers simulated actors in the mission wizard. Reported by `GET /api/features`. |
+| `SINGLE_SESSION`                             | `"true"`     | One operator at a time. See [ADR 0003](adr/0003-one-operator-at-a-time.md). |
+| `GENYMOTION_POWER_OFF_GRACE`                 | unset (`20`) | Seconds the devices stay up after a mission ends, to receive its archive. |
+| `GENYMOTION_PAAS_USER`                       | unset        | Device API login, if changed from the image default `genymotion`.        |
+| `MISSION_IDLE_TIMEOUT_MS`, `MISSION_MAX_DURATION_MS` | unset | Override the 5 minute idle limit and the 20 minute cap.               |
 
 ### Kanopy metadata
 
@@ -304,21 +349,27 @@ Push to `staging`. Drone builds and deploys.
   Cloud needs a Ditto support request to restart the pod; self-hosted you can
   delete it yourself. Monitor change-stream event rates and the
   `__ditto_unsynced_documents` collection.
-- **Genymotion start/stop is granted, but not wired through yet.** `/simulate`
-  powers an instance on and off only when `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set.
-  Staging's role (`tak-situational-demo-irsa`) already has `ec2:StartInstances` and
-  `ec2:StopInstances` on the two instance ARNs plus `ec2:DescribeInstances`, and
-  `environment/staging.yaml` points at it. It takes effect on the next deploy, and
-  only once those instance ids are added to the `tak-situational-demo` Kanopy secret.
-  Until then, leave them unset and start the instances by hand. The backend probes
-  the signalling endpoint and reports `ONLINE` only once it answers, so a
-  powered-off instance fails with a clear message instead of a broken player. ALPHA
-  (`i-06e01625d532c2807`) and BRAVO (`i-0e9cd2a3e5f1d8645`) are both provisioned in
-  `us-east-1`, account `275662791714`, on the Android 16 AMI
-  (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace grant was deleted by its
-  issuer, so that AMI can no longer be launched; the original ALPHA was rebuilt and
-  its root volume snapshotted first (`snap-035a68002d8114251`). New instances must
-  carry the `mongodb-owner` and `mongodb-env` tags or an SCP denies the launch.
+- **Simulated missions have not been run on Kanopy.** As of 2026-12-11 the
+  mission work — simulated devices, the one-operator lock, stored reports — has
+  been exercised on the development run only, and none of it is deployed. Two
+  things are known to be outstanding before a simulated mission can work there:
+  the instance ids are not in the `tak-situational-demo` secret, and it is not
+  confirmed that the deployment's outbound address is on the instances'
+  security group (step 3). Staging's role (`tak-situational-demo-irsa`) already
+  has `ec2:StartInstances` and `ec2:StopInstances` on the two instance ARNs plus
+  `ec2:DescribeInstances`, and `environment/staging.yaml` points at it.
+- **The simulated devices.** ALPHA (`i-06e01625d532c2807`) and BRAVO
+  (`i-0e9cd2a3e5f1d8645`) are in `us-east-1`, account `275662791714`, launched
+  from the Android 16 AMI (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace
+  grant was deleted by its issuer, so that AMI can no longer be launched. Their
+  set-up state is saved as images named
+  `tak-situational-demo-{alpha,bravo}-atak-<date>`; only the newest pair is
+  kept. New instances must carry the `mongodb-owner` and `mongodb-env` tags or
+  an SCP denies the launch.
+- **Anyone who can open the dashboard can control the simulated devices.** The
+  token the browser is given to show a device's screen is also the password to
+  that device's HTTP API, which can run shell commands on it. That is the
+  image's default login. The security group is what limits who can use it.
 
 ---
 
@@ -337,6 +388,21 @@ Kanopy egress range isn't allowlisted in Atlas.
 ### Drone deploy fails with "release not found"
 
 Stale Kanopy token — regenerate and update the Drone secret.
+
+### A simulated device's screen stays black
+
+The browser has not accepted the device's self-signed certificate, so the
+signalling connection is refused (`ERR_CERT_AUTHORITY_INVALID` in the console).
+Open `https://<device-host>` in a tab, proceed past the warning, cancel the
+sign-in prompt, and reload the dashboard. This is once per browser per instance.
+
+### Simulated devices never leave "DEVICE BOOTING…"
+
+The backend reports a device as up only once it answers on port 443, so this
+means the backend cannot reach it: its address is not on the instances'
+security group, or the instance never started. The second shows up earlier, as
+"Could not check the devices" when the mission is created — the pod's role or,
+on a development run, the AWS session.
 
 ### Dashboard loads, no data
 

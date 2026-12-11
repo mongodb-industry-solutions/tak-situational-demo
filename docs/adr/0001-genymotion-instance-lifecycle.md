@@ -2,6 +2,10 @@
 
 - Status: Accepted
 - Date: 2026-11-25
+- Amended by [ADR 0002](0002-simulated-device-setup.md): the instances now
+  follow the mission. They start when a simulated mission does and stop when it
+  ends. `DELETE` only disconnects a browser and no longer stops an instance, and
+  the Simulate view named below is now a mission mode.
 
 ## Context
 

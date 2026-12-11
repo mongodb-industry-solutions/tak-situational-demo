@@ -92,7 +92,8 @@ string, the Ops Manager login, and the values for pairing an ATAK device.
 | `make models`                               | (Re)pull the Ollama model used by the AI panel            |
 | `make soft-reset`                           | Rebuild just the Ditto + app layer (keeps Ops Manager)    |
 | `make reset`                                | Delete the kind cluster and all local state               |
-| `make lint`                                 | Lint the backend the way CI does                          |
+| `make lint`                                 | Lint and format-check the backend the way CI does         |
+| `make format`                               | Rewrite the backend in ruff's format                      |
 
 `make soft-reset` is the one to use while iterating: it skips the ~25 minute Ops
 Manager rebuild but still gives you a clean Big Peer and database.
@@ -144,10 +145,11 @@ infrastructure (Kanopy, the LLM gateway, a private S3 asset, Genymotion) that
 nobody outside MongoDB can provision. Everything in this README and in
 `docs/RUN_LOCAL.md` describes the self-hosted path, which is the supported one.
 
-The `/simulate` view emulates ATAK devices for sales demos on Genymotion PaaS EC2
-instances. It is hidden unless `ENABLE_SIMULATE=true`. When an instance id is
-configured the backend powers that instance on and off on demand; otherwise it
-assumes the instance is always running and only reports whether it is reachable.
+A mission can be driven by emulated ATAK devices on Genymotion PaaS EC2
+instances. The choice is made when the mission starts, and only where devices
+are configured. When an instance id is configured the backend powers that
+instance on when the mission starts and off when it ends; otherwise it assumes
+the instance is always running and only reports whether it is reachable.
 
 ## License
 

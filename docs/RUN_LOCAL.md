@@ -245,6 +245,10 @@ synced collections.
 Notes:
 
 - **One mission at a time.** Starting a second one `409`s; complete the first.
+- **A mission ends by itself** after 5 minutes with no dashboard open, and after
+  20 minutes regardless. The nav bar counts down both.
+- Missions here run on real devices. The wizard offers simulated devices only
+  where they are configured, which is the internal deployment.
 - A past mission **cannot be opened while one is active**.
 - Missions are a command-side concept — devices never see them, so the connector
   and the ATAK plugin are unaffected.
@@ -269,8 +273,8 @@ Notes:
 ### What you need
 
 - At least two **physical** Android devices running **Android 13 or later** with
-  at least 4 GB of RAM (the mesh uses BLE / Wi-Fi Direct; emulators can't do
-  that — which is what the paused Genymotion work was about).
+  at least 4 GB of RAM (the mesh uses BLE / Wi-Fi Direct, which emulators
+  can't do).
 - **ATAK CIV** — free from [tak.gov](https://tak.gov), or Google Play. Open it
   once and grant **all** permissions, especially location. Don't rush this.
 - The **Ditto ATAK Plugin** APK. Not publicly downloadable — ask Ditto, or the
@@ -304,7 +308,12 @@ Notes:
    using an `OnlinePlayground` identity targets Ditto Cloud by _default_. It
    needs the custom auth URL, the websocket URL **and** cloud sync off before it
    will talk to your Big Peer.
-5. Move around outdoors with GPS active. `track` documents should appear in
+5. **Turn on Auto Sync.** Open the plugin's panel (Tools → **Ditto**) and press
+   the play button in its header; ATAK confirms with "Enabled Auto Sync". On a
+   fresh install it is off. Without it the device still shares its position and
+   its chat, but a marker placed on it stays on it until it is sent by hand to
+   the **Ditto** contact.
+6. Move around outdoors with GPS active. `track` documents should appear in
    MongoDB within seconds, and markers on the map.
 
 ### Why `nip.io`

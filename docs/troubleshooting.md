@@ -180,6 +180,17 @@ Work outwards from the device:
    kubectl -n ditto logs -l ditto.live/app=tak-situational
    ```
 
+### A marker placed on a device never reaches the dashboard
+
+The device's position and chat arrive, and markers placed from the dashboard
+show on the device, but a marker dropped on the device goes nowhere.
+
+The plugin's **Auto Sync** is off. With it off the plugin publishes positions
+and chat as they happen, but a marker only when it is sent to the **Ditto**
+contact — and ATAK's "Broadcast" does not reach the plugin at all. Turn it on:
+Tools → **Ditto**, then the play button in the panel's header. Markers placed
+after that sync without a send.
+
 ### A device scans the QR but shows "Ditto not activated" (never syncs)
 
 The plugin read the identity but could not authenticate against the Big Peer.

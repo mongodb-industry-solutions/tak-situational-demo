@@ -24,6 +24,8 @@ is cheap to undo.
 
 ## Index
 
-| ADR                                           | Title                         | Status   |
-| --------------------------------------------- | ----------------------------- | -------- |
-| [0001](0001-genymotion-instance-lifecycle.md) | Genymotion instance lifecycle | Accepted |
+| ADR                                           | Title                                    | Status   |
+| --------------------------------------------- | ---------------------------------------- | -------- |
+| [0001](0001-genymotion-instance-lifecycle.md) | Genymotion instance lifecycle            | Accepted |
+| [0002](0002-simulated-device-setup.md)        | Simulated device setup and mission reset | Accepted |
+| [0003](0003-one-operator-at-a-time.md)        | One operator at a time                   | Accepted |

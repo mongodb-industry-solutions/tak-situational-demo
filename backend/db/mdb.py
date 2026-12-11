@@ -6,8 +6,9 @@ from pymongo import MongoClient
 # Load environment variables from .env file
 load_dotenv()
 
+
 class MongoDBConnector:
-    """ A class to provide access to a MongoDB database.
+    """A class to provide access to a MongoDB database.
     This class handles the connection to the database and provides methods to interact with collections and documents.
 
     Attributes:
@@ -17,7 +18,7 @@ class MongoDBConnector:
     """
 
     def __init__(self, uri=None, database_name=None, appname=None):
-        """ Initialize the MongoDBConnector instance. """
+        """Initialize the MongoDBConnector instance."""
         self.uri = uri or os.getenv("MONGODB_URI")
         self.database_name = database_name or os.getenv("DATABASE_NAME")
         self.appname = appname or os.getenv("APP_NAME")

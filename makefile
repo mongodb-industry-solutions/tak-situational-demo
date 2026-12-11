@@ -1,6 +1,6 @@
 .PHONY: setup verify reset soft-reset status logs logs-ditto logs-connector \
         logs-mongodb pair rebuild models kubeconfig dev-up dev-logs dev-down \
-        install_uv uv_init uv_sync uv_update lint
+        install_uv uv_init uv_sync uv_update lint format
 
 # The local stack runs on a kind (Kubernetes-in-Docker) cluster — see scripts/.
 # Cloud/Kanopy deployment is internal-only; see docs/INTERNAL_DEPLOY_MAINTENANCE.md.
@@ -116,4 +116,9 @@ uv_update:
 ## Lint the backend the same way CI does. ruff is not a project dependency, so
 ## it is fetched on demand rather than baked into the runtime image.
 lint:
-	cd backend && uv run --with ruff ruff check .
+	cd backend && uv run --with ruff ruff check . && uv run --with ruff ruff format --check .
+
+## Rewrite the backend in ruff's format. Run this when `make lint` reports a
+## file that "would be reformatted".
+format:
+	cd backend && uv run --with ruff ruff format .

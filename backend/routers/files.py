@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import os
 import time
@@ -20,7 +21,7 @@ def _serialise(doc):
 
 
 @router.get("/files")
-async def get_files(mission_id: str | None = None):
+def get_files(mission_id: str | None = None):
     """Return image file metadata. Coordinates are included only when the
     associated mapitem is still active (not tombstoned).
 
@@ -101,7 +102,9 @@ async def get_thumbnail(file_id: str):
         raise HTTPException(status_code=503, detail="DITTO_API_KEY not configured")
 
     collection = _db.get_collection("file")
-    doc = collection.find_one({"_id": file_id, "_r": False}, {"thumb": 1, "mime": 1})
+    doc = await asyncio.to_thread(
+        collection.find_one, {"_id": file_id, "_r": False}, {"thumb": 1, "mime": 1}
+    )
     if not doc or not doc.get("thumb"):
         raise HTTPException(status_code=404, detail="Thumbnail not found")
 
@@ -129,7 +132,7 @@ async def get_thumbnail(file_id: str):
 
 
 @router.delete("/files/{file_id}", status_code=200)
-async def delete_file(file_id: str):
+def delete_file(file_id: str):
     """Tombstone the file and its associated mapitem so deletion propagates to ATAK."""
     if not missions.active():
         raise HTTPException(

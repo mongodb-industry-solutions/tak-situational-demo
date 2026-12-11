@@ -12,7 +12,7 @@ def _serialise(doc):
 
 
 @router.get("/tracks")
-async def get_tracks(mission_id: str | None = None):
+def get_tracks(mission_id: str | None = None):
     """Return non-deleted track (PLI) documents.
 
     Scoped to a mission, only the devices that have checked in during it (its

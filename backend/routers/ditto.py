@@ -116,7 +116,7 @@ def _encode_pdl(identity: dict) -> str:
 
 
 @router.get("/ditto/identity")
-async def get_ditto_identity():
+def get_ditto_identity():
     """Return the Big Peer connection details as JSON (self-hosted runs only).
 
     Useful when a QR can't be scanned, or to type the values straight into the

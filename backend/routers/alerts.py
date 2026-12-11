@@ -12,7 +12,7 @@ def _serialise(doc):
 
 
 @router.get("/alerts")
-async def get_alerts(limit: int = 50, mission_id: str | None = None):
+def get_alerts(limit: int = 50, mission_id: str | None = None):
     """Return the most recent non-deleted alerts from Atlas, newest first.
 
     With `mission_id`, only alerts raised inside that mission's window.

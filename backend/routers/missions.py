@@ -49,7 +49,7 @@ class CreateMissionRequest(BaseModel):
 
 
 @router.post("/missions", status_code=201)
-async def create_mission(body: CreateMissionRequest):
+def create_mission(body: CreateMissionRequest):
     """Start a new mission. 409s if one is already running."""
     if missions.active():
         raise HTTPException(
@@ -82,14 +82,14 @@ async def create_mission(body: CreateMissionRequest):
 
 
 @router.get("/missions/active")
-async def get_active_mission():
+def get_active_mission():
     """The running mission, or null. Polled by the UI to drive the live view."""
     mission = missions.active()
     return _detail(mission) if mission else None
 
 
 @router.get("/missions")
-async def get_missions(status: str | None = None, favorite: bool | None = None):
+def get_missions(status: str | None = None, favorite: bool | None = None):
     """Mission list for the "load a past mission" picker. Newest first."""
     if status and status not in (missions.STATUS_ACTIVE, missions.STATUS_COMPLETED):
         raise HTTPException(status_code=400, detail="Unknown status filter")
@@ -97,7 +97,7 @@ async def get_missions(status: str | None = None, favorite: bool | None = None):
 
 
 @router.get("/missions/{mission_id}")
-async def get_mission(mission_id: str):
+def get_mission(mission_id: str):
     mission = missions.get(mission_id)
     if not mission:
         raise HTTPException(status_code=404, detail="Mission not found")
@@ -105,7 +105,7 @@ async def get_mission(mission_id: str):
 
 
 @router.get("/missions/{mission_id}/timeline")
-async def get_mission_timeline(mission_id: str):
+def get_mission_timeline(mission_id: str):
     """Everything needed to replay a mission: recorded positions plus the
     chat/markers/alerts/photos/AI turns that fall inside its time window.
 
@@ -147,7 +147,7 @@ async def get_mission_timeline(mission_id: str):
 
 # ── Lifecycle ──────────────────────────────────────────────────────────────
 @router.post("/missions/{mission_id}/heartbeat")
-async def heartbeat(mission_id: str):
+def heartbeat(mission_id: str):
     """The open dashboard calls this to say an operator is present.
 
     It resets the idle clock only. Device traffic never does, so a mission whose
@@ -159,7 +159,7 @@ async def heartbeat(mission_id: str):
 
 
 @router.post("/missions/{mission_id}/complete")
-async def complete_mission(mission_id: str):
+def complete_mission(mission_id: str):
     """Close a mission. After this, the dashboard refuses new writes."""
     mission = missions.get(mission_id)
     if not mission:
@@ -178,14 +178,14 @@ class FavoriteRequest(BaseModel):
 
 
 @router.post("/missions/{mission_id}/favorite")
-async def set_favorite(mission_id: str, body: FavoriteRequest):
+def set_favorite(mission_id: str, body: FavoriteRequest):
     if not missions.set_favorite(mission_id, body.favorite):
         raise HTTPException(status_code=404, detail="Mission not found")
     return {"_id": mission_id, "favorite": bool(body.favorite)}
 
 
 @router.get("/missions/{mission_id}/report")
-async def mission_report(mission_id: str):
+def mission_report(mission_id: str):
     """The mission's PDF report. Generated on the first request and stored; every
     later request returns that same copy.
 
@@ -218,7 +218,7 @@ async def mission_report(mission_id: str):
 
 
 @router.delete("/missions/{mission_id}")
-async def delete_mission(mission_id: str):
+def delete_mission(mission_id: str):
     """Delete a mission and its records (samples + AI session).
 
     An active mission must be completed first: deleting it would pull the

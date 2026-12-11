@@ -19,7 +19,7 @@ def _serialise(doc):
 
 
 @router.get("/chat")
-async def get_chat(limit: int = 50, mission_id: str | None = None):
+def get_chat(limit: int = 50, mission_id: str | None = None):
     """Return the most recent chat messages, ordered by time ascending.
 
     With `mission_id`, only messages sent inside that mission's window are
@@ -40,7 +40,7 @@ class SendMessageRequest(BaseModel):
 
 
 @router.post("/chat", status_code=201)
-async def send_chat(body: SendMessageRequest):
+def send_chat(body: SendMessageRequest):
     """Send a message from the command center into the Ditto mesh via Atlas."""
     if not missions.active():
         raise HTTPException(

@@ -23,7 +23,7 @@ def _clean(v):
 
 
 @router.get("/telemetry")
-async def get_telemetry(mission_id: str | None = None):
+def get_telemetry(mission_id: str | None = None):
     """Return sensor telemetry extracted from live track (PLI) documents.
 
     Speed (r1, m/s), course (r2, degrees), altitude HAE (i, m) and

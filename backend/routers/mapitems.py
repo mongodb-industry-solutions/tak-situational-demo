@@ -25,7 +25,7 @@ def _serialise(doc):
 
 
 @router.get("/mapitems")
-async def get_mapitems(mission_id: str | None = None):
+def get_mapitems(mission_id: str | None = None):
     """Return non-deleted persistent map items from Atlas.
 
     With `mission_id`, only markers placed inside that mission's window.
@@ -45,7 +45,7 @@ class PlaceMarkerRequest(BaseModel):
 
 
 @router.post("/mapitems", status_code=201)
-async def place_marker(body: PlaceMarkerRequest):
+def place_marker(body: PlaceMarkerRequest):
     """Place a map marker from the command center into the Ditto mesh via Atlas."""
     if not missions.active():
         raise HTTPException(
@@ -100,7 +100,7 @@ async def place_marker(body: PlaceMarkerRequest):
 
 
 @router.delete("/mapitems/{marker_id}", status_code=200)
-async def delete_marker(marker_id: str):
+def delete_marker(marker_id: str):
     """Delete a map marker and propagate to ATAK.
 
     The Ditto connector applies loop-prevention: it won't push MongoDB changes back to

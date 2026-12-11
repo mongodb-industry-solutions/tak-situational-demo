@@ -130,16 +130,23 @@ export default function SimulatedDevices({ origin = null }) {
   );
 }
 
+// What the command center itself writes as: chat is authored by the callsign,
+// markers by the UID. Both must be allowed or the dashboard hides its own
+// messages and markers.
+const COMMAND_IDENTITIES = ["COMMAND", "COMMAND-VEHICLE"];
+
 // The callsigns a simulated mission's panels should be filtered to. Derived from
 // the same device list the column renders, so a deployment with one device
 // doesn't show panels waiting for a second that can never connect.
 export function useSimCallsigns() {
   const features = useFeatures();
   return useMemo(
-    () =>
-      (features?.simulateDevices ?? [])
+    () => [
+      ...(features?.simulateDevices ?? [])
         .filter((d) => DEVICE_CONFIG[d])
         .map((d) => DEVICE_CONFIG[d].callsign),
+      ...COMMAND_IDENTITIES,
+    ],
     [features]
   );
 }

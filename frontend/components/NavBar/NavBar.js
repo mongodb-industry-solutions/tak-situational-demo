@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import InfoWizard from "@/components/infoWizard/InfoWizard";
 import JoinMeshModal from "@/components/JoinMeshModal/JoinMeshModal";
+import ConfirmDialog from "@/components/ConfirmDialog/ConfirmDialog";
 import { useFeatures } from "@/lib/hooks/useFeatures";
 import { useMission } from "@/lib/hooks/useMission";
 import { palette } from "@leafygreen-ui/palette";
@@ -115,19 +116,21 @@ export default function NavBar() {
 
   // Completing is a one-way door: the mission becomes read-only and the
   // recorder stops. Confirm before doing that to a live operation.
+  const [confirming, setConfirming] = useState(false);
+  const [completeError, setCompleteError] = useState(null);
+  const closeConfirm = () => {
+    setConfirming(false);
+    setCompleteError(null);
+  };
   const handleComplete = async () => {
     if (completing || !active) return;
-    const ok = window.confirm(
-      `Complete “${active.name}”?\n\n` +
-        "The mission becomes read-only: no more chat, markers or AI, and the " +
-        "recorder stops. You can still replay it afterwards."
-    );
-    if (!ok) return;
     setCompleting(true);
+    setCompleteError(null);
     try {
       await completeMission();
+      setConfirming(false);
     } catch (err) {
-      window.alert(err.message);
+      setCompleteError(err.message);
     } finally {
       setCompleting(false);
     }
@@ -219,7 +222,7 @@ export default function NavBar() {
             )}
             {active.resume_code && <ShareAccess code={active.resume_code} />}
             <button
-              onClick={handleComplete}
+              onClick={() => setConfirming(true)}
               disabled={completing}
               style={{
                 background: "none",
@@ -255,6 +258,20 @@ export default function NavBar() {
         {showJoinMesh && <JoinMeshModal />}
         <InfoWizard tooltipText="About this demo" iconGlyph="Wizard" />
       </div>
+
+      <ConfirmDialog
+        open={confirming && !!active}
+        title={`Complete “${active?.name ?? ""}”?`}
+        confirmLabel="Complete mission"
+        busyLabel="Completing…"
+        busy={completing}
+        error={completeError}
+        onConfirm={handleComplete}
+        onCancel={closeConfirm}
+      >
+        The mission becomes read-only: no more chat, markers or AI, and the
+        recorder stops. You can still replay it afterwards.
+      </ConfirmDialog>
     </nav>
   );
 }

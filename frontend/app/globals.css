@@ -32,3 +32,16 @@ html, body {
   filter: invert(1) hue-rotate(180deg) brightness(0.95) contrast(0.9) saturate(0.7);
 }
 
+
+/* Confirm dialog (components/ConfirmDialog). LeafyGreen draws the modal; these
+   make it sit in the dashboard: the page dims instead of turning grey, and the
+   dialog takes the same surface, border and corners as the panels behind it. */
+div.confirm-dialog {
+  background-color: rgba(0, 0, 0, 0.65);
+}
+.confirm-dialog [role="dialog"] {
+  background-color: #1c2d38;
+  border: 1px solid #3d4f58;
+  border-radius: 8px;
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.7);
+}

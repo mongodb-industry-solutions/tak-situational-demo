@@ -1,6 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
+import ConfirmDialog from "@/components/ConfirmDialog/ConfirmDialog";
 import { palette } from "@leafygreen-ui/palette";
 import { useMission } from "@/lib/hooks/useMission";
 import { useMissionList } from "./useMissionList";
@@ -35,18 +37,39 @@ export default function MissionList() {
     ? [...missions].sort((a, b) => Number(b.favorite) - Number(a.favorite))
     : null;
 
+  // The mission waiting on a yes or no, and why the last attempt failed.
+  const [pending, setPending] = useState(null);
+  const [deleteError, setDeleteError] = useState(null);
   const handleDelete = (mission) => {
-    const ok = window.confirm(
-      `Delete “${mission.name}”?\n\n` +
-        "This removes the mission, its recorded positions and its AI " +
-        "conversation. Chat, markers and photos synced from devices are not " +
-        "touched."
-    );
-    if (ok) remove(mission);
+    setDeleteError(null);
+    setPending(mission);
+  };
+  const confirmDelete = async () => {
+    setDeleteError(null);
+    try {
+      await remove(pending);
+      setPending(null);
+    } catch (err) {
+      setDeleteError(err.message);
+    }
   };
 
   return (
     <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "24px" }}>
+      <ConfirmDialog
+        open={!!pending}
+        title={`Delete “${pending?.name ?? ""}”?`}
+        confirmLabel="Delete mission"
+        busyLabel="Deleting…"
+        danger
+        busy={!!pending && busyId === pending._id}
+        error={deleteError}
+        onConfirm={confirmDelete}
+        onCancel={() => setPending(null)}
+      >
+        This removes the mission, its recorded positions and its AI conversation.
+        Chat, markers and photos synced from devices are not touched.
+      </ConfirmDialog>
       <div style={{ maxWidth: 860, margin: "0 auto", display: "flex", flexDirection: "column", gap: 16 }}>
 
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 12 }}>

@@ -36,6 +36,14 @@ def _detail(mission: dict) -> dict:
     return out
 
 
+def _operator_view(mission: dict) -> dict:
+    """What a browser that is allowed into the live mission gets: the mission,
+    plus the code that lets it bring in another browser."""
+    out = _detail(mission)
+    out["resume_code"] = missions.resume_code(mission)
+    return out
+
+
 # ── Create / read ──────────────────────────────────────────────────────────
 class Position(BaseModel):
     lat: float = Field(ge=-90, le=90)
@@ -49,6 +57,9 @@ class CreateMissionRequest(BaseModel):
     # Optional so older clients keep working. The wizard only offers `simulated`
     # where the deployment can actually drive emulated devices.
     mode: str = Field(default=missions.MODE_REAL)
+    # The browser starting the mission. Where one operator at a time is
+    # enforced, this is who the mission belongs to.
+    session: str | None = Field(default=None, max_length=64)
     # Where each simulated device starts, by device label. Without it a device
     # starts wherever its GPS was last left.
     device_starts: dict[str, Position] | None = None
@@ -83,20 +94,61 @@ def create_mission(body: CreateMissionRequest):
         body.description.strip(),
         body.goal.strip(),
         mode=body.mode,
+        owner_session=body.session,
         device_starts={
             label: position.model_dump()
             for label, position in (body.device_starts or {}).items()
             if label in genymotion.DEVICES
         },
     )
-    return _detail(doc)
+    return _operator_view(doc)
+
+
+def _require_owner(mission: dict | None, session: str | None) -> None:
+    if missions.locked_for(mission, session):
+        raise HTTPException(
+            status_code=423, detail="Another operator is running this mission."
+        )
 
 
 @router.get("/missions/active")
-def get_active_mission():
-    """The running mission, or null. Polled by the UI to drive the live view."""
+def get_active_mission(session: str | None = None):
+    """The running mission, or null. Polled by the UI to drive the live view.
+
+    To a browser that does not own it, a mission is reported only as `locked`,
+    with enough for a wait screen and no id to act on.
+    """
     mission = missions.active()
-    return _detail(mission) if mission else None
+    if not mission:
+        return None
+    if missions.locked_for(mission, session):
+        return {
+            "locked": True,
+            "name": mission.get("name"),
+            "started_at_ms": mission.get("started_at_ms"),
+            "max_duration_ms": mission.get("max_duration_ms"),
+        }
+    return _operator_view(mission)
+
+
+class ResumeRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=32)
+    session: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/missions/resume")
+def resume_mission(body: ResumeRequest):
+    """Let this browser into the running mission, given the mission's resume code.
+
+    For a presenter who has changed browser or machine, or who is handing the
+    mission to someone else.
+    """
+    mission = missions.join(body.code, body.session)
+    if not mission:
+        raise HTTPException(
+            status_code=403, detail="That code does not match the running mission."
+        )
+    return _operator_view(mission)
 
 
 @router.get("/missions")
@@ -158,23 +210,26 @@ def get_mission_timeline(mission_id: str):
 
 # ── Lifecycle ──────────────────────────────────────────────────────────────
 @router.post("/missions/{mission_id}/heartbeat")
-def heartbeat(mission_id: str):
+def heartbeat(mission_id: str, session: str | None = None):
     """The open dashboard calls this to say an operator is present.
 
     It resets the idle clock only. Device traffic never does, so a mission whose
     browser was closed still ends once the idle limit passes.
     """
+    # A waiting browser must not keep someone else's mission alive.
+    _require_owner(missions.get(mission_id), session)
     if not missions.touch(mission_id):
         raise HTTPException(status_code=404, detail="No active mission with that id")
     return {"ok": True}
 
 
 @router.post("/missions/{mission_id}/complete")
-def complete_mission(mission_id: str):
+def complete_mission(mission_id: str, session: str | None = None):
     """Close a mission. After this, the dashboard refuses new writes."""
     mission = missions.get(mission_id)
     if not mission:
         raise HTTPException(status_code=404, detail="Mission not found")
+    _require_owner(mission, session)
     if not missions.complete(mission_id):
         raise HTTPException(status_code=409, detail="Mission is not active")
     # A simulated mission's devices are powered off by the scheduled sweep in

@@ -97,6 +97,11 @@ sidecarContainers:
       # stays hidden on local/self-hosted runs where this is unset.
       - name: ENABLE_SIMULATE
         value: "true"
+      # One operator at a time. While a mission runs, only the browser that started
+      # it can use the app; anyone else sees a wait screen until it ends. Left unset
+      # on development runs, which are opened from several machines at once.
+      - name: SINGLE_SESSION
+        value: "true"
       # Private S3 asset (Ditto mesh join QR) read by the backend sidecar. S3 creds come
       # from IRSA (s3:GetObject on industry-solutions-demos/industry/mobile/*).
       - name: S3_ASSET_BUCKET

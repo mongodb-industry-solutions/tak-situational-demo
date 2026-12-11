@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { BACKEND_URL } from "@/lib/apiProxy";
+import { backendUrl } from "@/lib/apiProxy";
 
 // The one running mission, or null. Polled by the mission context.
-export async function GET() {
+export async function GET(request) {
   try {
-    const res = await fetch(`${BACKEND_URL}/api/missions/active`, { cache: "no-store" });
+    const res = await fetch(backendUrl("/api/missions/active", request), { cache: "no-store" });
     if (!res.ok) {
       return NextResponse.json({ error: "Failed to fetch active mission" }, { status: res.status });
     }

@@ -24,6 +24,71 @@ function useCountdown(deadlineMs) {
   return Math.max(0, deadlineMs - now);
 }
 
+// Lets the presenter bring another browser into the mission, where the demo is
+// limited to one operator. Nothing is shown until it is clicked: the dashboard
+// is usually on a projector, and the code is what lets someone in.
+function ShareAccess({ code }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const copyLink = async () => {
+    const link = `${window.location.origin}/?resume=${code}`;
+    try {
+      await navigator.clipboard.writeText(link);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      // Clipboard blocked. The code is on screen to be typed instead.
+    }
+  };
+
+  const button = {
+    background: "none",
+    border: `1px solid ${palette.gray.dark1}`,
+    borderRadius: 6,
+    color: palette.gray.light1,
+    fontFamily: "monospace",
+    fontSize: "11px",
+    padding: "5px 10px",
+    cursor: "pointer",
+    letterSpacing: "0.04em",
+  };
+
+  return (
+    <span style={{ position: "relative" }}>
+      <button
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="Open this mission in another browser, or hand it to someone else"
+        style={button}
+      >
+        Share access
+      </button>
+      {open && (
+        <div
+          style={{
+            position: "absolute", top: "calc(100% + 8px)", right: 0, zIndex: 200, width: 250,
+            backgroundColor: palette.gray.dark3, border: `1px solid ${palette.gray.dark1}`,
+            borderRadius: 8, padding: 14, display: "flex", flexDirection: "column", gap: 10,
+            boxShadow: "0 8px 30px rgba(0,0,0,0.6)",
+          }}
+        >
+          <span style={{ color: palette.gray.light1, fontSize: 12, lineHeight: 1.4 }}>
+            Anyone with this code can run the mission. Open the link on the other browser,
+            or type the code on its wait screen.
+          </span>
+          <span style={{ color: palette.white, fontFamily: "monospace", fontSize: 18, letterSpacing: "0.2em", textAlign: "center" }}>
+            {code}
+          </span>
+          <button onClick={copyLink} style={{ ...button, color: copied ? "#22c55e" : palette.gray.light1 }}>
+            {copied ? "Link copied" : "Copy link"}
+          </button>
+        </div>
+      )}
+    </span>
+  );
+}
+
 function formatRemaining(ms) {
   const total = Math.ceil(ms / 1000);
   const m = Math.floor(total / 60);
@@ -152,6 +217,7 @@ export default function NavBar() {
                 ends {formatRemaining(capLeft)}
               </span>
             )}
+            {active.resume_code && <ShareAccess code={active.resume_code} />}
             <button
               onClick={handleComplete}
               disabled={completing}

@@ -117,6 +117,8 @@ async def api_features():
         # Which emulated devices exist (e.g. ["alpha"]). A simulated mission
         # renders only these rather than assuming both ALPHA and BRAVO.
         "simulateDevices": devices,
+        # One operator at a time. See db/missions.py.
+        "singleSession": missions_db.SINGLE_SESSION,
         # Mission reports. False when no object store is configured, so the
         # button is hidden rather than failing on every click.
         "reports": storage.enabled(),

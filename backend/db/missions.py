@@ -22,6 +22,7 @@ mission delete look like a real delete to the mesh.
 
 import logging
 import os
+import secrets
 import time
 import uuid
 from datetime import UTC, datetime
@@ -55,6 +56,20 @@ MAX_DURATION_MS = int(os.environ.get("MISSION_MAX_DURATION_MS", str(20 * 60 * 10
 
 _COMMAND_UID = "COMMAND-VEHICLE"
 
+# One operator at a time: while a mission runs, only the browser that started
+# it may use the app. Off unless set, so a development run can be opened from
+# several machines at once.
+SINGLE_SESSION = os.environ.get("SINGLE_SESSION", "").strip().lower() in (
+    "1",
+    "true",
+    "yes",
+    "on",
+)
+
+# Letters and digits that are hard to misread when a code is typed by hand.
+_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_CODE_LENGTH = 8
+
 # The synced collections a mission's events live in.
 EVENT_COLLECTIONS = ("chat", "mapitem", "alert", "file")
 
@@ -87,6 +102,10 @@ def _serialise(doc: dict) -> dict:
     """Return a JSON-safe copy: string id plus ISO renderings of the ms times."""
     doc = dict(doc)
     doc["_id"] = str(doc["_id"])
+    # Whoever holds these can use the mission, so they are handed out only by
+    # the endpoints that have checked the caller. See routers/missions.py.
+    for key in ("sessions", "resume_code", "owner_session"):
+        doc.pop(key, None)
     for key in ("created_at_ms", "started_at_ms", "completed_at_ms"):
         if key in doc:
             doc[key.replace("_ms", "_at")] = _iso(doc.get(key))
@@ -101,6 +120,41 @@ def active() -> dict | None:
     active, and the recorder watches exactly this document.
     """
     return _db.get_collection(MISSION).find_one({"status": STATUS_ACTIVE})
+
+
+def locked_for(mission: dict | None, session: str | None) -> bool:
+    """Whether this mission is closed to this browser.
+
+    Open to the browser that started it and to any that joined with its resume
+    code. A mission started without a session id belongs to nobody and locks
+    nobody.
+    """
+    if not SINGLE_SESSION or not mission:
+        return False
+    sessions = mission.get("sessions") or []
+    return bool(sessions) and session not in sessions
+
+
+def resume_code(mission: dict) -> str | None:
+    """The code that lets another browser into this mission, where that applies."""
+    return mission.get("resume_code") if SINGLE_SESSION else None
+
+
+def join(code: str, session: str) -> dict | None:
+    """Let a browser into the active mission if it has the mission's resume code.
+
+    Returns the mission, or None when the code does not match one that is running.
+    """
+    wanted = "".join(ch for ch in (code or "").upper() if ch.isalnum())
+    if len(wanted) != _CODE_LENGTH or not session:
+        return None
+    from pymongo import ReturnDocument
+
+    return _db.get_collection(MISSION).find_one_and_update(
+        {"status": STATUS_ACTIVE, "resume_code": wanted},
+        {"$addToSet": {"sessions": session}},
+        return_document=ReturnDocument.AFTER,
+    )
 
 
 def get(mission_id: str) -> dict | None:
@@ -332,6 +386,7 @@ def create(
     description: str,
     goal: str,
     mode: str = MODE_REAL,
+    owner_session: str | None = None,
     device_starts: dict | None = None,
 ) -> dict:
     """Start a new mission. Callers must ensure none is active (see routers)."""
@@ -350,6 +405,12 @@ def create(
         "status": STATUS_ACTIVE,
         "favorite": False,
         "created_by": _COMMAND_UID,
+        # Who may use the mission where one operator at a time is enforced: the
+        # browser that started it, plus any that join with the resume code.
+        "sessions": [owner_session] if owner_session else [],
+        "resume_code": "".join(
+            secrets.choice(_CODE_ALPHABET) for _ in range(_CODE_LENGTH)
+        ),
         "created_at_ms": now,
         "started_at_ms": now,
         "completed_at_ms": None,

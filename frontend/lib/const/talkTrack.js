@@ -26,7 +26,7 @@ export const TALK_TRACK = [
     content: [
       {
         heading: "One Mission at a Time",
-        body: "The dashboard is always scoped to a single mission. Starting one asks for a name, with an optional description and goal, and recording begins the moment it starts. Only one mission can be live, and a new one starts with no devices — a unit appears only when it checks in.",
+        body: "The dashboard is always scoped to a single mission. Starting one asks for a name, with an optional description and goal, and recording begins the moment it starts. Only one mission can be live, and a new one starts with no devices — a unit appears only when it checks in. On the shared demo a live mission belongs to whoever started it: anyone else who opens the app is asked to wait until it ends. The presenter can bring in another browser with Share access in the top bar.",
       },
       {
         heading: "How Long a Mission Runs",

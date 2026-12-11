@@ -6,7 +6,7 @@ export const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
 // Query params the browser may pass through to the backend. Everything else on
 // the incoming URL is dropped, so a caller cannot smuggle arbitrary parameters
 // into the upstream request.
-const FORWARDED = ["mission_id", "limit"];
+const FORWARDED = ["mission_id", "limit", "session"];
 
 export function backendUrl(path, request) {
   const url = new URL(`${BACKEND_URL}${path}`);

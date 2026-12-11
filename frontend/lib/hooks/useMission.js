@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { getSessionId, sessionQuery } from "@/lib/session";
 
 // Mission state for the whole dashboard.
 //
@@ -24,12 +25,17 @@ export function MissionProvider({ children }) {
   // null = not determined yet. Pages wait for this rather than flashing the
   // wizard at someone who does in fact have a mission running.
   const [loaded, setLoaded] = useState(false);
+  // Set while another browser's mission is running and this deployment allows
+  // one operator at a time. Carries only what the wait screen shows.
+  const [locked, setLocked] = useState(null);
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch("/api/missions/active", { cache: "no-store" });
+      const res = await fetch(`/api/missions/active${sessionQuery()}`, { cache: "no-store" });
       if (!res.ok) throw new Error(`active mission: ${res.status}`);
-      setActive((await res.json()) ?? null);
+      const data = (await res.json()) ?? null;
+      setLocked(data?.locked ? data : null);
+      setActive(data?.locked ? null : data);
     } catch {
       // Keep whatever we last knew. A transient backend blip during a rollout
       // must not make a running mission look like it disappeared.
@@ -51,7 +57,7 @@ export function MissionProvider({ children }) {
     const missionId = active?._id;
     if (!missionId) return;
     const beat = () => {
-      fetch(`/api/missions/${missionId}/heartbeat`, { method: "POST" }).catch(() => {});
+      fetch(`/api/missions/${missionId}/heartbeat${sessionQuery()}`, { method: "POST" }).catch(() => {});
     };
     beat();
     const id = setInterval(beat, HEARTBEAT_MS);
@@ -62,7 +68,7 @@ export function MissionProvider({ children }) {
     const res = await fetch("/api/missions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name, description, goal, mode, device_starts: deviceStarts }),
+      body: JSON.stringify({ name, description, goal, mode, device_starts: deviceStarts, session: getSessionId() }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -72,9 +78,38 @@ export function MissionProvider({ children }) {
     return data;
   }, []);
 
+  // Join the running mission from a browser that did not start it, using the
+  // code its presenter shared. Where one operator at a time is enforced, this
+  // is how a presenter moves to another browser or lets a colleague in.
+  const resumeMission = useCallback(async (code) => {
+    const res = await fetch("/api/missions/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, session: getSessionId() }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data?.detail || "That code did not work.");
+    }
+    setLocked(null);
+    setActive(data);
+    return data;
+  }, []);
+
+  // A resume link carries the code as ?resume=. Use it once, then drop it from
+  // the address bar so it is not left on screen or in a later screenshot.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get("resume");
+    if (!code) return;
+    url.searchParams.delete("resume");
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    resumeMission(code).catch(() => {});
+  }, [resumeMission]);
+
   const completeMission = useCallback(async () => {
     if (!active) return;
-    const res = await fetch(`/api/missions/${active._id}/complete`, { method: "POST" });
+    const res = await fetch(`/api/missions/${active._id}/complete${sessionQuery()}`, { method: "POST" });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data?.detail || data?.error || "Failed to complete the mission");
@@ -86,9 +121,11 @@ export function MissionProvider({ children }) {
   const value = {
     active,
     loaded,
+    locked,
     missionId: active?._id ?? null,
     refresh,
     startMission,
+    resumeMission,
     completeMission,
   };
 

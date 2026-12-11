@@ -2,13 +2,16 @@
 
 import LeafyGreenProvider from "@leafygreen-ui/leafygreen-provider";
 import { MissionProvider } from "@/lib/hooks/useMission";
+import DemoGate from "@/components/DemoGate/DemoGate";
 
 export function Providers({ children }) {
   return (
     <LeafyGreenProvider>
       {/* Mission state is app-wide: the dashboard is always scoped to one
           mission (live or replayed). See lib/hooks/useMission.js. */}
-      <MissionProvider>{children}</MissionProvider>
+      <MissionProvider>
+        <DemoGate>{children}</DemoGate>
+      </MissionProvider>
     </LeafyGreenProvider>
   );
 }

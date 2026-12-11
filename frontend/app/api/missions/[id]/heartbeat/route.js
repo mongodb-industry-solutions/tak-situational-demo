@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { BACKEND_URL } from "@/lib/apiProxy";
+import { backendUrl } from "@/lib/apiProxy";
 
 export async function POST(request, { params }) {
   const { id } = await params;
   try {
     const res = await fetch(
-      `${BACKEND_URL}/api/missions/${encodeURIComponent(id)}/heartbeat`,
+      backendUrl(`/api/missions/${encodeURIComponent(id)}/heartbeat`, request),
       { method: "POST" }
     );
     if (!res.ok) {

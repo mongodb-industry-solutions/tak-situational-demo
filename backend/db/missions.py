@@ -55,6 +55,14 @@ MAX_DURATION_MS = int(os.environ.get("MISSION_MAX_DURATION_MS", str(20 * 60 * 10
 
 _COMMAND_UID = "COMMAND-VEHICLE"
 
+# The synced collections a mission's events live in.
+EVENT_COLLECTIONS = ("chat", "mapitem", "alert", "file")
+
+# Writer identity stamped on a document retired by a mission reset. It tells a
+# retired document, which is still part of its mission's record, apart from one
+# an operator deleted. Must be non-empty: the ATAK plugin rejects an empty key.
+ARCHIVE_PEER_KEY = "COMMAND-ARCHIVE"
+
 # Actors are identified by the track document's `_id` — the CoT UID, which is
 # always present and unique per device. `d` (device UID) is carried alongside
 # for reference but is not guaranteed to be set on every PLI.
@@ -181,6 +189,25 @@ def scoped(base: dict, mission_id: str) -> dict:
     return {**base, "b": b}
 
 
+def recorded(query: dict | None = None) -> dict:
+    """Constrain a query to documents that belong in a mission's record.
+
+    That is everything still live, plus what a later mission reset retired.
+    Only documents an operator deleted are left out.
+    """
+    return {
+        **(query or {}),
+        "$nor": [{"_r": True, "a": {"$ne": ARCHIVE_PEER_KEY}}],
+    }
+
+
+def as_recorded(doc: dict) -> dict:
+    """Present a retired document as it stood during its mission: live."""
+    if doc.get("_r") is True and doc.get("a") == ARCHIVE_PEER_KEY:
+        doc["_r"] = False
+    return doc
+
+
 def samples(mission_id: str) -> list[dict]:
     """Every recorded position for a mission, ordered by time — the replay feed."""
     docs = _db.get_collection(SAMPLE).find({"missionId": mission_id}, sort=[("b", 1)])
@@ -218,9 +245,41 @@ def reset_tracks() -> int:
     return result.deleted_count
 
 
+def archive_events() -> int:
+    """Retire every live chat message, marker, alert and file.
+
+    A simulated mission starts with empty devices, and a device shows whatever
+    the mesh still holds. Each document is replaced by a tombstone, which the
+    connector carries to the devices. `b` is kept, so the document stays inside
+    the window of the mission it happened in and `recorded()` still finds it.
+    """
+    from pymongo import DeleteOne, InsertOne
+
+    total = 0
+    for name in EVENT_COLLECTIONS:
+        collection = _db.get_collection(name)
+        ops: list = []
+        for doc in collection.find({"_r": False}):
+            tombstone = dict(doc)
+            tombstone["_r"] = True
+            tombstone["a"] = ARCHIVE_PEER_KEY
+            tombstone["_c"] = (doc.get("_c") or 0) + 1
+            # Replaced, not updated: the connector does not send an in-place
+            # change to a device-authored document back to the mesh.
+            ops += [DeleteOne({"_id": doc["_id"]}), InsertOne(tombstone)]
+        if ops:
+            collection.bulk_write(ops, ordered=True)
+            total += len(ops) // 2
+    return total
+
+
 def create(name: str, description: str, goal: str, mode: str = MODE_REAL) -> dict:
     """Start a new mission. Callers must ensure none is active (see routers)."""
     reset_tracks()
+    # Normally nothing: the previous mission archived its own events when it
+    # ended. This catches anything written since.
+    if mode == MODE_SIMULATED:
+        archive_events()
     now = _now_ms()
     doc = {
         "_id": str(uuid.uuid4()),
@@ -289,11 +348,22 @@ def enforce_limits() -> str | None:
 
 def complete(mission_id: str) -> bool:
     """Close a mission. Returns False when it does not exist or is already closed."""
-    result = _db.get_collection(MISSION).update_one(
+    mission = _db.get_collection(MISSION).find_one_and_update(
         {"_id": mission_id, "status": STATUS_ACTIVE},
         {"$set": {"status": STATUS_COMPLETED, "completed_at_ms": _now_ms()}},
     )
-    return result.modified_count == 1
+    if not mission:
+        return False
+    # Retired now, while the devices are still up to receive it. A device that
+    # is off when this happens would show these again on its next start.
+    if mission.get("mode") == MODE_SIMULATED:
+        try:
+            archive_events()
+        except Exception:
+            logging.getLogger("missions").warning(
+                "could not archive events for %s", mission_id, exc_info=True
+            )
+    return True
 
 
 def set_favorite(mission_id: str, favorite: bool) -> bool:

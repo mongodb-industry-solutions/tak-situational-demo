@@ -102,8 +102,11 @@ async def get_thumbnail(file_id: str):
         raise HTTPException(status_code=503, detail="DITTO_API_KEY not configured")
 
     collection = _db.get_collection("file")
+    # Includes a photo retired by a mission reset, so a replay can still show it.
     doc = await asyncio.to_thread(
-        collection.find_one, {"_id": file_id, "_r": False}, {"thumb": 1, "mime": 1}
+        collection.find_one,
+        missions.recorded({"_id": file_id}),
+        {"thumb": 1, "mime": 1},
     )
     if not doc or not doc.get("thumb"):
         raise HTTPException(status_code=404, detail="Thumbnail not found")

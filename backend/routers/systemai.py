@@ -173,7 +173,7 @@ def _scoped(query: dict, callsigns: list[str] | None) -> dict:
 
     Mirrors frontend/lib/filterByCallsign.js: a document is in scope when any
     of `c` (name), `e` (author callsign), `_id` (CoT UID) or `d` (author UID)
-    is in the list. The Simulate view uses this so the AI answers about the
+    is in the list. A simulated mission uses this so the AI answers about the
     same units the map, node list and chat show, not all historical data.
     """
     if not callsigns:
@@ -193,6 +193,16 @@ def _mission_scope(query: dict, mission_id: str | None) -> dict:
     if not mission_id:
         return query
     return missions.scoped(query, mission_id)
+
+
+def _events(extra: dict, callsigns: list[str] | None, mission_id: str | None) -> dict:
+    """A query over a synced event collection, scoped the way the panels are.
+
+    Inside a mission this reads the mission's record, which includes what a
+    later reset retired — a replayed mission must still answer for its events.
+    """
+    base = missions.recorded(extra) if mission_id else {"_r": False, **extra}
+    return _mission_scope(_scoped(base, callsigns), mission_id)
 
 
 def _execute_tool(
@@ -232,7 +242,7 @@ def _execute_tool(
             limit = 20
         docs = list(
             _db.get_collection("chat").find(
-                _mission_scope(_scoped({"_r": False}, callsigns), mission_id),
+                _events({}, callsigns, mission_id),
                 sort=[("b", -1)],
                 limit=limit,
             )
@@ -251,9 +261,7 @@ def _execute_tool(
 
     if name == "get_map_markers":
         docs = list(
-            _db.get_collection("mapitem").find(
-                _mission_scope(_scoped({"_r": False}, callsigns), mission_id)
-            )
+            _db.get_collection("mapitem").find(_events({}, callsigns, mission_id))
         )
         return json.dumps(
             [
@@ -273,10 +281,7 @@ def _execute_tool(
     if name == "get_alerts":
         docs = list(
             _db.get_collection("alert").find(
-                _mission_scope(
-                    _scoped({"_r": False, "w": {"$ne": "b-a-o-can"}}, callsigns),
-                    mission_id,
-                ),
+                _events({"w": {"$ne": "b-a-o-can"}}, callsigns, mission_id),
                 sort=[("b", -1)],
                 limit=10,
             )
@@ -309,12 +314,10 @@ def _find_moment(
         return {"error": f"unknown kind: {kind}"}
     collection, text_field = _MOMENT_COLLECTIONS[kind]
 
-    query: dict = {"_r": False}
-    if kind == "alert":
-        query["w"] = {"$ne": "b-a-o-can"}
+    extra: dict = {"w": {"$ne": "b-a-o-can"}} if kind == "alert" else {}
     wanted = inputs.get("callsign")
     scope = [wanted] if wanted else callsigns
-    query = _mission_scope(_scoped(query, scope), mission_id)
+    query = _events(extra, scope, mission_id)
 
     match = (inputs.get("match") or "").strip()
     if match:
@@ -551,7 +554,7 @@ def _run_agent(
 
 class AskRequest(BaseModel):
     msg: str
-    # Optional unit scope (the Simulate view sends ["ALPHA", "BRAVO"]). When
+    # Optional unit scope (a simulated mission sends its devices' callsigns). When
     # set, every data tool only returns documents for these callsigns.
     # Client-controlled: used only as values in a MongoDB $in filter, never in
     # the prompt. Bounded so a caller can't send an arbitrarily large scope.

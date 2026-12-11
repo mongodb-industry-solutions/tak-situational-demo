@@ -38,7 +38,7 @@ def _events(name: str, start: int, end: int | None) -> list[dict]:
     if end:
         window["$lte"] = end
     return list(
-        _db.get_collection(name).find({"_r": False, "b": window}, sort=[("b", 1)])
+        _db.get_collection(name).find(missions.recorded({"b": window}), sort=[("b", 1)])
     )
 
 

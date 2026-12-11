@@ -23,12 +23,10 @@ from routers import genymotion
 
 router = APIRouter()
 
-_EVENT_COLLECTIONS = ("chat", "mapitem", "alert", "file")
-
 
 def _serialise(doc):
     doc["_id"] = str(doc["_id"])
-    return doc
+    return missions.as_recorded(doc)
 
 
 def _detail(mission: dict) -> dict:
@@ -122,7 +120,7 @@ def get_mission_timeline(mission_id: str):
         window["$lte"] = end
 
     events: dict = {}
-    for name in _EVENT_COLLECTIONS:
+    for name in missions.EVENT_COLLECTIONS:
         docs = list(_db.get_collection(name).find({"b": window}, sort=[("b", 1)]))
         events[name] = [_serialise(d) for d in docs]
 

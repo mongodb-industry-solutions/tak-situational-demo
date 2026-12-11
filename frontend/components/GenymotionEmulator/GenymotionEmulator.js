@@ -9,7 +9,7 @@ import { palette } from "@leafygreen-ui/palette";
 // compromise can't execute arbitrary code in the dashboard.
 const PLAYER_VERSION = "4.3.1";
 const PLAYER_CSS = `https://cdn.jsdelivr.net/npm/@genymotion/device-web-player@${PLAYER_VERSION}/dist/css/device-renderer.min.css`;
-const PLAYER_CSS_INTEGRITY = "sha384-YMmZtr76B8nC8JAE7VX2mRXoLgHI4X0TOX1aO9ocGNYzWIfpCEvy5ez9cxn+hGH";
+const PLAYER_CSS_INTEGRITY = "sha384-YMmZtr76B8n+C8JAE7VX2mRXoLgHI4X0TOX1aO9ocGNYzWIfpCEvy5ez9cxn+hGH";
 const PLAYER_JS = `https://cdn.jsdelivr.net/npm/@genymotion/device-web-player@${PLAYER_VERSION}/dist/js/device-renderer.min.js`;
 const PLAYER_JS_INTEGRITY = "sha384-c4BKcz5JHxFOEo7+NnufTsouFF7DOVUowYvo2IVXge2BnnnSZpLohzmzT41jaMU/";
 
@@ -56,6 +56,8 @@ const STATUS = {
   idle: { color: palette.gray.base, label: "IDLE" },
   starting: { color: "#facc15", label: "STARTING…" },
   booting: { color: "#facc15", label: "DEVICE BOOTING…" },
+  preparing: { color: "#facc15", label: "LOADING ATAK…" },
+  restarting: { color: "#facc15", label: "DEVICE RESTARTING…" },
   connecting: { color: "#facc15", label: "CONNECTING…" },
   active: { color: "#22c55e", label: "ACTIVE" },
   stopping: { color: "#f97316", label: "STOPPING…" },
@@ -63,7 +65,7 @@ const STATUS = {
 };
 
 const POLL_MS = 5000;
-const MAX_POLLS = 48; // ~4 min ceiling waiting for ONLINE
+const MAX_POLLS = 120; // ~10 min ceiling: a shutdown still in progress, boot, then the mission setup
 
 export default function GenymotionEmulator({
   label = "device",
@@ -72,7 +74,7 @@ export default function GenymotionEmulator({
   fluid = false,   // fill the parent flex box instead of a fixed pixel size — the parent
                    // controls how much room this device gets (e.g. an equal flex share).
   autoStart = false,
-  startSignal = 0, // increment from a parent to boot this device (e.g. "Start Simulation")
+  startSignal = 0, // increment from a parent to boot this device
   onReady,
 }) {
   const W = size?.width ?? 640;
@@ -80,11 +82,11 @@ export default function GenymotionEmulator({
   const containerRef = useRef(null);
   const wrapRef = useRef(null); // the centering box we fit the device box into (fluid mode)
   const rendererRef = useRef(null);
-  const instanceRef = useRef(null); // running instance UUID (for stop)
+  const instanceRef = useRef(null); // label of the device being polled
   const pollRef = useRef(null);
   const statusRef = useRef("idle");
   const ratioPollRef = useRef(null);
-  const generationRef = useRef(0); // bumped on stop()/unmount so stale async continuations abort
+  const generationRef = useRef(0); // bumped on unmount so stale async continuations abort
   const [status, setStatus] = useState("idle");
   const [msg, setMsg] = useState(null);
   const [ratio, setRatio] = useState(null); // actual stream aspect ratio, detected once connected
@@ -105,29 +107,6 @@ export default function GenymotionEmulator({
     rendererRef.current = null;
   };
 
-  const stop = useCallback(async () => {
-    generationRef.current += 1; // invalidate any in-flight start()/connect() continuation
-    clearInterval(pollRef.current);
-    pollRef.current = null;
-    clearInterval(ratioPollRef.current);
-    ratioPollRef.current = null;
-    setRatio(null);
-    teardownPlayer();
-    onReady?.(null); // tell the page the renderer is gone
-    const running = instanceRef.current;
-    instanceRef.current = null;
-    if (running) {
-      setBoth("stopping");
-      try {
-        await fetch(`/api/genymotion/device?label=${running}`, { method: "DELETE", keepalive: true });
-      } catch (e) {
-        console.warn(`[Genymotion:${label}] stop failed:`, e);
-      }
-    }
-    setMsg(null);
-    setBoth("idle");
-  }, [label, onReady]);
-
   const connect = useCallback(async (webrtcAddress, token) => {
     setBoth("connecting");
     await ensurePlayer();
@@ -135,8 +114,7 @@ export default function GenymotionEmulator({
     const factory = new window.genyDeviceWebPlayer.DeviceRendererFactory();
     rendererRef.current = factory.setupRenderer(containerRef.current, webrtcAddress, {
       token,
-      // Clean demo surface: hide every device-control widget (right toolbar + the
-      // floating controls below the device). This is a viewer, not a console.
+      // A viewer, not a console: no toolbar, no floating controls, no upload.
       displayToolbar: false,
       floatingToolbar: false,
       fileUpload: false,
@@ -199,7 +177,7 @@ export default function GenymotionEmulator({
 
   const start = useCallback(async () => {
     if (statusRef.current !== "idle" && statusRef.current !== "error") return;
-    const gen = generationRef.current; // capture — abort if a stop() lands mid-flight
+    const gen = generationRef.current; // capture — abort if the component unmounts mid-flight
     setMsg(null);
     setBoth("starting");
     try {
@@ -208,7 +186,7 @@ export default function GenymotionEmulator({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label }),
       });
-      if (gen !== generationRef.current) return; // stop() happened while POST was in flight
+      if (gen !== generationRef.current) return; // unmounted while the POST was in flight
       const data = await res.json();
       if (!res.ok || !data.label) {
         console.error(`[Genymotion:${label}] start failed:`, data);
@@ -217,6 +195,17 @@ export default function GenymotionEmulator({
         return;
       }
       instanceRef.current = data.label;
+      // Already up and set up — a reload mid-mission. Connect now rather than
+      // sitting on "booting" until the first poll comes back.
+      if (data.state === "ONLINE" && data.webrtcAddress && data.token) {
+        try {
+          await connect(data.webrtcAddress, data.token);
+          return;
+        } catch (e) {
+          console.warn(`[Genymotion:${label}] direct connect failed, polling instead:`, e);
+          teardownPlayer();
+        }
+      }
       setBoth("booting");
 
       let attempts = 0;
@@ -259,7 +248,19 @@ export default function GenymotionEmulator({
             }
           } else if (d.state === "ONLINE") {
             console.warn(`[Genymotion:${label}] ONLINE but missing connection fields:`, d);
-          } else if (["STOPPING", "DELETING", "ERROR", "UNKNOWN"].includes(d.state)) {
+          } else if (d.state === "PREPARING") {
+            // Up, but the backend is still resetting it and opening ATAK. Keep
+            // the screen covered until that is done.
+            if (statusRef.current !== "preparing") setBoth("preparing");
+          } else if (d.state === "STOPPING") {
+            // Still shutting down from the last mission. The backend starts it
+            // again once it is off, so keep waiting.
+            if (statusRef.current !== "restarting") setBoth("restarting");
+          } else if (d.state === "BOOTING") {
+            // Only forwards. A device being set up can miss a probe, and
+            // dropping back to "booting" then would read as a failure.
+            if (statusRef.current === "restarting") setBoth("booting");
+          } else if (["DELETING", "ERROR", "UNKNOWN"].includes(d.state)) {
             clearInterval(pollRef.current);
             pollRef.current = null;
             setMsg(`instance state: ${d.state}`);
@@ -277,8 +278,8 @@ export default function GenymotionEmulator({
     }
   }, [label, connect, onReady]);
 
-  // External boot trigger: a parent increments `startSignal` to launch this device
-  // (e.g. a single "Start Simulation" button starting both). start() self-guards
+  // External boot trigger: a parent increments `startSignal` to launch this device,
+  // which is how a simulated mission starts its devices. start() self-guards
   // against double-starts, so this is safe.
   useEffect(() => {
     if (startSignal > 0) start();
@@ -292,8 +293,9 @@ export default function GenymotionEmulator({
       clearInterval(pollRef.current);
       clearInterval(ratioPollRef.current);
       // Disconnect the screen only. DELETE powers the EC2 instance off, and this
-      // cleanup runs on every reload and every dev-server restart — which was
-      // shutting the instances down mid-setup. The Stop button is what stops them.
+      // cleanup runs on every reload — which was shutting the devices down before
+      // their screen could ever connect. The mission ending is what stops them.
+      generationRef.current += 1;
       teardownPlayer();
       instanceRef.current = null;
     };
@@ -326,7 +328,6 @@ export default function GenymotionEmulator({
     return () => ro.disconnect();
   }, [fluid, ratio]);
 
-  const running = ["starting", "booting", "connecting", "active"].includes(status);
   const s = STATUS[status];
 
   return (
@@ -351,26 +352,6 @@ export default function GenymotionEmulator({
             {s.label}
           </span>
         </div>
-
-        <button
-          onClick={running ? stop : start}
-          disabled={status === "stopping"}
-          style={{
-            backgroundColor: running ? "#7f1d1d" : "#166534",
-            border: `1px solid ${running ? "#ef4444" : "#22c55e"}`,
-            borderRadius: 4,
-            color: palette.white,
-            fontFamily: "monospace",
-            fontSize: 10,
-            fontWeight: 700,
-            padding: "3px 12px",
-            cursor: status === "stopping" ? "not-allowed" : "pointer",
-            letterSpacing: "0.05em",
-            opacity: status === "stopping" ? 0.5 : 1,
-          }}
-        >
-          {running ? "STOP" : "START"}
-        </button>
       </div>
 
       <div ref={wrapRef} style={{
@@ -407,8 +388,18 @@ export default function GenymotionEmulator({
               textAlign: "center", pointerEvents: "none",
             }}>
               <span style={{ color: palette.gray.light1, fontFamily: "monospace", fontSize: 12 }}>
-                {status === "idle" ? "Press START to launch a device" : s.label}
+                {status === "idle" ? "Waiting for the mission to start" : s.label}
               </span>
+              {status === "preparing" && (
+                <span style={{ color: palette.gray.base, fontFamily: "monospace", fontSize: 10 }}>
+                  clearing the last mission and opening ATAK
+                </span>
+              )}
+              {status === "restarting" && (
+                <span style={{ color: palette.gray.base, fontFamily: "monospace", fontSize: 10 }}>
+                  the device is still shutting down from the last mission
+                </span>
+              )}
               {status === "booting" && (
                 <span style={{ color: palette.gray.base, fontFamily: "monospace", fontSize: 10 }}>
                   the instance is still booting — the screen connects once it answers

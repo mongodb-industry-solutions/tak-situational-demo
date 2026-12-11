@@ -6,7 +6,9 @@ import { NextResponse } from "next/server";
 //
 //   POST   /api/genymotion/device          → resolve a device by { label }
 //   GET    /api/genymotion/device?label=   → state; when ONLINE also { webrtcAddress, token }
-//   DELETE /api/genymotion/device?label=   → disconnect (EC2 stays up — see backend router)
+//   DELETE /api/genymotion/device?label=   → disconnect the browser session only.
+//                                        The instance stays up; the mission ending
+//                                        is what powers it off.
 const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
 
 const fail = (error, status = 500) => NextResponse.json({ error }, { status });

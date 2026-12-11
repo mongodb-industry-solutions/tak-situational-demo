@@ -33,7 +33,6 @@ function formatRemaining(ms) {
 
 export default function NavBar() {
   const pathname = usePathname();
-  const onSimulate = pathname === "/simulate";
   const onMissions = pathname === "/missions" || pathname.startsWith("/missions/");
   const features = useFeatures();
   const { active, completeMission } = useMission();
@@ -68,12 +67,6 @@ export default function NavBar() {
       setCompleting(false);
     }
   };
-  // The Simulate view is paused internal work (Genymotion-backed ATAK
-  // emulation) and depends on infrastructure that only exists in the internal
-  // deployment. Hide the entry point unless the backend says it's enabled, so a
-  // public clone doesn't show a button that leads nowhere.
-  // Still render the link while on /simulate, so there is always a way back.
-  const showSimulate = features?.simulate === true || onSimulate;
   // "Add Device" needs a Ditto identity to show: either a self-hosted Big Peer
   // or the cloud QR asset. Without one the QR request 503s, so hide the button
   // rather than open a modal with a broken image.
@@ -108,24 +101,16 @@ export default function NavBar() {
         >
           TAK Situational Demo
         </span>
-        {onSimulate ? (
-          <span style={{ display: "flex", alignItems: "center", gap: "8px", fontFamily: "var(--font-geist-sans, sans-serif)", fontSize: "13px" }}>
-            <span style={{ color: palette.gray.light1, fontWeight: 600 }}>Field Devices</span>
-            <span style={{ color: palette.gray.dark1 }}>|</span>
-            <span style={{ color: palette.gray.base, fontWeight: 400 }}>Command Vehicle View</span>
-          </span>
-        ) : (
-          <span
-            style={{
-              color: palette.gray.base,
-              fontFamily: "var(--font-geist-sans, sans-serif)",
-              fontWeight: 400,
-              fontSize: "13px",
-            }}
-          >
-            Command Vehicle View
-          </span>
-        )}
+        <span
+          style={{
+            color: palette.gray.base,
+            fontFamily: "var(--font-geist-sans, sans-serif)",
+            fontWeight: 400,
+            fontSize: "13px",
+          }}
+        >
+          Command Vehicle View
+        </span>
       </div>
 
       <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
@@ -187,42 +172,20 @@ export default function NavBar() {
           </span>
         )}
 
-        {!onSimulate && (
-          <Link
-            href="/missions"
-            style={{
-              color: onMissions ? palette.white : palette.gray.base,
-              fontFamily: "monospace",
-              fontSize: "12px",
-              textDecoration: "none",
-              border: `1px solid ${onMissions ? palette.gray.dark1 : "transparent"}`,
-              borderRadius: 6,
-              padding: "6px 10px",
-            }}
-          >
-            Missions
-          </Link>
-        )}
-
-        {showSimulate && (
-          <Link
-            href={onSimulate ? "/" : "/simulate"}
-            style={{
-              backgroundColor: onSimulate ? palette.gray.dark2 : "#166534",
-              border: `1px solid ${onSimulate ? palette.gray.dark1 : "#22c55e"}`,
-              borderRadius: 6,
-              color: palette.white,
-              fontFamily: "monospace",
-              fontSize: "12px",
-              fontWeight: 700,
-              padding: "6px 12px",
-              textDecoration: "none",
-              letterSpacing: "0.04em",
-            }}
-          >
-            {onSimulate ? "← Command Center" : "▶ Simulate"}
-          </Link>
-        )}
+        <Link
+          href="/missions"
+          style={{
+            color: onMissions ? palette.white : palette.gray.base,
+            fontFamily: "monospace",
+            fontSize: "12px",
+            textDecoration: "none",
+            border: `1px solid ${onMissions ? palette.gray.dark1 : "transparent"}`,
+            borderRadius: 6,
+            padding: "6px 10px",
+          }}
+        >
+          Missions
+        </Link>
         {showJoinMesh && <JoinMeshModal />}
         <InfoWizard tooltipText="About this demo" iconGlyph="Wizard" />
       </div>

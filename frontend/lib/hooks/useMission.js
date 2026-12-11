@@ -99,8 +99,7 @@ export function useMission() {
   return useContext(MissionContext);
 }
 
-// The id the data hooks scope their reads to. Null outside a mission (e.g. the
-// Simulate view, which is filtered by callsign instead).
+// The id the data hooks scope their reads to. Null when no mission is active.
 export function useMissionScopeId() {
   return useContext(MissionContext)?.missionId ?? null;
 }

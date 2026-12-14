@@ -73,6 +73,13 @@ def create_mission(body: CreateMissionRequest):
             status_code=409,
             detail="A mission is already active — complete it before starting another.",
         )
+    # Where one operator at a time is enforced, a mission without an owner locks
+    # nobody: locked_for() treats an empty session list as unlocked.
+    if missions.SINGLE_SESSION and not body.session:
+        raise HTTPException(
+            status_code=400,
+            detail="This browser has no session id, so it cannot start a mission.",
+        )
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Mission name cannot be empty")
@@ -89,18 +96,24 @@ def create_mission(body: CreateMissionRequest):
             raise HTTPException(
                 status_code=503, detail=f"Could not check the devices: {exc.detail}"
             ) from exc
-    doc = missions.create(
-        name,
-        body.description.strip(),
-        body.goal.strip(),
-        mode=body.mode,
-        owner_session=body.session,
-        device_starts={
-            label: position.model_dump()
-            for label, position in (body.device_starts or {}).items()
-            if label in genymotion.DEVICES
-        },
-    )
+    try:
+        doc = missions.create(
+            name,
+            body.description.strip(),
+            body.goal.strip(),
+            mode=body.mode,
+            owner_session=body.session,
+            device_starts={
+                label: position.model_dump()
+                for label, position in (body.device_starts or {}).items()
+                if label in genymotion.DEVICES
+            },
+        )
+    except missions.MissionAlreadyActive:
+        raise HTTPException(
+            status_code=409,
+            detail="A mission is already active — complete it before starting another.",
+        ) from None
     return _operator_view(doc)
 
 
@@ -179,7 +192,7 @@ def get_mission_timeline(mission_id: str):
     if not mission:
         raise HTTPException(status_code=404, detail="Mission not found")
 
-    start, end = missions.window(mission_id)
+    start, end = missions.window(mission_id) or (0, None)
     window: dict = {"$gte": start}
     if end:
         window["$lte"] = end

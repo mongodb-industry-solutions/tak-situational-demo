@@ -13,8 +13,8 @@ export function getSessionId() {
     }
     return id;
   } catch {
-    // Storage blocked. Without an id this browser can watch but never owns a
-    // mission, which is the safe direction.
+    // Storage blocked, so this browser cannot be told apart from any other and
+    // the backend will refuse to let it start a mission.
     return null;
   }
 }

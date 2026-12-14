@@ -46,7 +46,7 @@ def build(mission: dict) -> bytes:
     """Render a mission as a PDF. Reads the mission's window; writes nothing."""
     from fpdf import FPDF
 
-    start, end = missions.window(mission["_id"])
+    start, end = missions.window(mission["_id"]) or (0, None)
     actors = missions.actors(mission["_id"])
     alerts = _events("alert", start, end)
     chat = _events("chat", start, end)

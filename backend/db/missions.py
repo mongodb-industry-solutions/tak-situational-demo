@@ -27,6 +27,8 @@ import time
 import uuid
 from datetime import UTC, datetime
 
+from pymongo.errors import DuplicateKeyError
+
 from db.mdb import db as _db
 
 MISSION = "mission"
@@ -34,6 +36,15 @@ SAMPLE = "mission_track_sample"
 
 STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
+
+
+class MissionAlreadyActive(Exception):
+    """A mission was started while another was still active.
+
+    Raised when the partial unique index on `mission.status` rejects the insert,
+    which is the case the check-then-insert in the router cannot see.
+    """
+
 
 # How the mission's actors are driven. Chosen once, at start, and never changed:
 # the devices are already paired by the time it matters. `simulated` renders the
@@ -226,11 +237,15 @@ def actor_uids(mission_id: str) -> list[str]:
     ]
 
 
-def window(mission_id: str) -> tuple[int, int | None]:
-    """(start_ms, end_ms) for a mission; end is None while it is still active."""
+def window(mission_id: str) -> tuple[int, int | None] | None:
+    """(start_ms, end_ms) for a mission; end is None while it is still active.
+
+    None when no such mission exists. Callers must not read that as "everything":
+    an unknown id used to become `b >= 0` and return the whole live history.
+    """
     doc = get(mission_id)
     if not doc:
-        return (0, None)
+        return None
     return (doc.get("started_at_ms") or 0, doc.get("completed_at_ms"))
 
 
@@ -238,9 +253,13 @@ def scoped(base: dict, mission_id: str) -> dict:
     """Constrain an already-`_r`-filtered query to a mission's time window.
 
     Used by the live read endpoints so the dashboard shows only what happened
-    during the mission the operator is looking at.
+    during the mission the operator is looking at. An id that matches no mission
+    matches no documents.
     """
-    start, end = window(mission_id)
+    found = window(mission_id)
+    if not found:
+        return {**base, "_id": {"$exists": False}}
+    start, end = found
     b: dict = {"$gte": start}
     if end:
         b["$lte"] = end
@@ -389,11 +408,10 @@ def create(
     owner_session: str | None = None,
     device_starts: dict | None = None,
 ) -> dict:
-    """Start a new mission. Callers must ensure none is active (see routers)."""
-    reset_tracks()
-    # Normally nothing: the previous mission archived its own events when it
-    # ended. Anything found here was retired while the devices were off.
-    stale = archive_events() if mode == MODE_SIMULATED else 0
+    """Start a new mission. Raises MissionAlreadyActive if one is running."""
+    # The partial unique index on {status: "active"} is what actually enforces one
+    # mission at a time, so the reset waits until the insert has won it. Doing it
+    # first let a request that was about to lose the race wipe the winner's data.
     now = _now_ms()
     doc = {
         "_id": str(uuid.uuid4()),
@@ -422,13 +440,26 @@ def create(
         # One AI conversation per mission, so LEAFY-AI's answers stay with the
         # operation they were given for — and are replayed with it.
         "ai_session_id": f"mission-{uuid.uuid4()}",
-        # Tells the device setup to let each device sync before clearing it.
-        "resync_devices": stale > 0,
+        # Set below, once archive_events() has run and can say whether a device
+        # must sync the previous mission's archive before being cleared.
+        "resync_devices": False,
         # Where each simulated device starts, by label. The device setup puts it
         # there before ATAK opens.
         "device_starts": device_starts if mode == MODE_SIMULATED else None,
     }
-    _db.get_collection(MISSION).insert_one(doc)
+    try:
+        _db.get_collection(MISSION).insert_one(doc)
+    except DuplicateKeyError:
+        raise MissionAlreadyActive from None
+    reset_tracks()
+    # Normally nothing: the previous mission archived its own events when it
+    # ended. Anything found here was retired while the devices were off.
+    stale = archive_events() if mode == MODE_SIMULATED else 0
+    if stale:
+        _db.get_collection(MISSION).update_one(
+            {"_id": doc["_id"]}, {"$set": {"resync_devices": True}}
+        )
+        doc["resync_devices"] = True
     return doc
 
 

@@ -193,8 +193,12 @@ launched from the saved images
 Three things outside this repo also have to hold:
 
 - **The backend can reach each device on port 443.** It probes the device there
-  and drives its HTTP API. The instances' security group admits a short list of
-  addresses, and the deployment's outbound address has to be on it.
+  and drives its HTTP API. The instances' security group
+  (`sg-0c35b1c364499e0c1`) admits a short list of addresses. Kanopy staging's
+  egress pool (35.174.21.138, 35.174.112.8, 35.170.235.251, per the
+  [cluster whitelist](https://kanopy.corp.mongodb.com/docs/production/cluster_whitelists/))
+  is on it; a pod egresses through any of the three, so all of them have to be.
+  Production's pool is not, and there is no production pipeline.
 - **The presenter's browser can reach each device** on 443 and the WebRTC ports
   (51000–51100), and has accepted its certificate. The image serves a
   self-signed one: open `https://<device-host>` once, proceed past the warning,
@@ -297,20 +301,20 @@ Push to `staging`.
 
 ### Backend sidecar
 
-| Key                                          | Source       | Notes                                                                    |
-| -------------------------------------------- | ------------ | ------------------------------------------------------------------------ |
-| `MONGODB_URI`, `DATABASE_NAME`               | secret       | Atlas                                                                    |
-| `DITTO_URL_EP`, `DITTO_API_KEY`              | secret       | Big Peer attachment proxy                                                |
-| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`   | secret       | AI panel                                                                 |
-| `S3_ASSET_BUCKET` / `_KEY` / `_REGION`       | plain values | Mesh-join QR; creds via IRSA                                             |
-| `REPORT_S3_BUCKET` / `_PREFIX` / `_REGION`   | plain values | Where mission reports are stored; creds via IRSA. Unset hides the report button. |
-| `GENYMOTION_PAAS_{HOST,TOKEN}_{ALPHA,BRAVO}` | secret       | BRAVO marked `optional: true`                                            |
-| `GENYMOTION_PAAS_INSTANCE_{ALPHA,BRAVO}`     | secret       | Optional. Set, the backend powers the instance on and off with the mission. |
-| `ENABLE_SIMULATE`                            | `"true"`     | Offers simulated actors in the mission wizard. Reported by `GET /api/features`. |
-| `SINGLE_SESSION`                             | `"true"`     | One operator at a time. See [ADR 0003](adr/0003-one-operator-at-a-time.md). |
-| `GENYMOTION_POWER_OFF_GRACE`                 | unset (`20`) | Seconds the devices stay up after a mission ends, to receive its archive. |
-| `GENYMOTION_PAAS_USER`                       | unset        | Device API login, if changed from the image default `genymotion`.        |
-| `MISSION_IDLE_TIMEOUT_MS`, `MISSION_MAX_DURATION_MS` | unset | Override the 5 minute idle limit and the 20 minute cap.               |
+| Key                                                  | Source       | Notes                                                                            |
+| ---------------------------------------------------- | ------------ | -------------------------------------------------------------------------------- |
+| `MONGODB_URI`, `DATABASE_NAME`                       | secret       | Atlas                                                                            |
+| `DITTO_URL_EP`, `DITTO_API_KEY`                      | secret       | Big Peer attachment proxy                                                        |
+| `LLM_API_KEY`, `LLM_BASE_URL`, `LLM_MODEL`           | secret       | AI panel                                                                         |
+| `S3_ASSET_BUCKET` / `_KEY` / `_REGION`               | plain values | Mesh-join QR; creds via IRSA                                                     |
+| `REPORT_S3_BUCKET` / `_PREFIX` / `_REGION`           | plain values | Where mission reports are stored; creds via IRSA. Unset hides the report button. |
+| `GENYMOTION_PAAS_{HOST,TOKEN}_{ALPHA,BRAVO}`         | secret       | Optional. Without them missions run on real devices only.                        |
+| `GENYMOTION_PAAS_INSTANCE_{ALPHA,BRAVO}`             | secret       | Optional. Set, the backend powers the instance on and off with the mission.      |
+| `ENABLE_SIMULATE`                                    | `"true"`     | Offers simulated actors in the mission wizard. Reported by `GET /api/features`.  |
+| `SINGLE_SESSION`                                     | `"true"`     | One operator at a time. See [ADR 0003](adr/0003-one-operator-at-a-time.md).      |
+| `GENYMOTION_POWER_OFF_GRACE`                         | unset (`20`) | Seconds the devices stay up after a mission ends, to receive its archive.        |
+| `GENYMOTION_PAAS_USER`                               | unset        | Device API login, if changed from the image default `genymotion`.                |
+| `MISSION_IDLE_TIMEOUT_MS`, `MISSION_MAX_DURATION_MS` | unset        | Override the 5 minute idle limit and the 20 minute cap.                          |
 
 ### Kanopy metadata
 
@@ -353,11 +357,21 @@ Push to `staging`. Drone builds and deploys.
   mission work — simulated devices, the one-operator lock, stored reports — has
   been exercised on the development run only, and none of it is deployed. Two
   things are known to be outstanding before a simulated mission can work there:
-  the instance ids are not in the `tak-situational-demo` secret, and it is not
-  confirmed that the deployment's outbound address is on the instances'
-  security group (step 3). Staging's role (`tak-situational-demo-irsa`) already
-  has `ec2:StartInstances` and `ec2:StopInstances` on the two instance ARNs plus
-  `ec2:DescribeInstances`, and `environment/staging.yaml` points at it.
+  the instance ids are not in the `tak-situational-demo` secret. The rest is in
+  place: the instances' security group admits Kanopy staging's egress pool on
+  443 (step 3), and staging's role (`tak-situational-demo-irsa`) has
+  `ec2:StartInstances` and `ec2:StopInstances` on the two instance ARNs plus
+  `ec2:DescribeInstances`. `environment/staging.yaml` points at that role, and
+  the chart's service account (`tak-situational-demo-sa`) is the one its trust
+  policy allows.
+- **Production's role does not cover the mission features.**
+  `environment/production.yaml` uses the shared `kanopy-prod-cicd-irsa`, which
+  per [ADR 0001](adr/0001-genymotion-instance-lifecycle.md) has no EC2
+  permissions. Leave the instance ids out of the production secret until it
+  does: with them set a simulated mission fails to start, and without them the
+  devices are treated as always running and have to be started by hand. Reports
+  need `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the reports
+  prefix; until the role has them, downloading a report fails.
 - **The simulated devices.** ALPHA (`i-06e01625d532c2807`) and BRAVO
   (`i-0e9cd2a3e5f1d8645`) are in `us-east-1`, account `275662791714`, launched
   from the Android 16 AMI (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace

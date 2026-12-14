@@ -1,14 +1,11 @@
 env:
   NODE_ENV: prod
+  # The backend runs as a sidecar in the same pod.
   BACKEND_URL: http://localhost:8000
 
-## Secrets — set via: helm ksec set <secret-group> KEY="value"
-# Top-level envSecrets are injected into the PRIMARY container only, which is
-# the Next.js frontend. It reads just CARTO_API_KEY (and BACKEND_URL above), so
-# that is the only secret it gets. Every backend credential — MongoDB, Ditto,
-# LLM, Genymotion — is wired to the backend sidecar below via secretKeyRef, so
-# the frontend process never holds them. (This also stops the not-yet-
-# provisioned BRAVO keys from being required by the frontend container.)
+# Secrets come from the `tak-situational-demo` group:
+#   helm ksec set tak-situational-demo KEY="value"
+# envSecrets reach the frontend container only. The backend's are wired below.
 envSecrets:
   CARTO_API_KEY: tak-situational-demo
 
@@ -51,18 +48,19 @@ sidecarContainers:
           secretKeyRef:
             name: tak-situational-demo
             key: LLM_MODEL
+      # Simulated devices. Optional: without them missions run on real devices only.
       - name: GENYMOTION_PAAS_HOST_ALPHA
         valueFrom:
           secretKeyRef:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_HOST_ALPHA
+            optional: true
       - name: GENYMOTION_PAAS_TOKEN_ALPHA
         valueFrom:
           secretKeyRef:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_TOKEN_ALPHA
-      # BRAVO instance isn't live yet (pending Tue 2026-09-08 contract) — optional so a
-      # secret without these keys yet doesn't block the pod from starting.
+            optional: true
       - name: GENYMOTION_PAAS_HOST_BRAVO
         valueFrom:
           secretKeyRef:
@@ -75,28 +73,35 @@ sidecarContainers:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_TOKEN_BRAVO
             optional: true
-      # Offers simulated actors in the mission wizard. Internal deployments only:
-      # it needs the GENYMOTION_PAAS_* instances above, which nobody outside
-      # MongoDB can provision. Surfaced via GET /api/features, so the choice
-      # stays hidden on local/self-hosted runs where this is unset.
+      # Instance ids. Set, the backend powers the devices on and off with the mission.
+      - name: GENYMOTION_PAAS_INSTANCE_ALPHA
+        valueFrom:
+          secretKeyRef:
+            name: tak-situational-demo
+            key: GENYMOTION_PAAS_INSTANCE_ALPHA
+            optional: true
+      - name: GENYMOTION_PAAS_INSTANCE_BRAVO
+        valueFrom:
+          secretKeyRef:
+            name: tak-situational-demo
+            key: GENYMOTION_PAAS_INSTANCE_BRAVO
+            optional: true
+      - name: GENYMOTION_EC2_REGION
+        value: us-east-1
+      # Offer simulated devices in the mission wizard.
       - name: ENABLE_SIMULATE
         value: "true"
-      # One operator at a time. While a mission runs, only the browser that started
-      # it can use the app; anyone else sees a wait screen until it ends. Left unset
-      # on development runs, which are opened from several machines at once.
+      # One operator at a time; anyone else sees a wait screen.
       - name: SINGLE_SESSION
         value: "true"
-      # Private S3 asset (Ditto mesh join QR) read by the backend sidecar. S3 creds come
-      # from IRSA (s3:GetObject on industry-solutions-demos/industry/mobile/*).
+      # Mesh-join QR.
       - name: S3_ASSET_BUCKET
         value: industry-solutions-demos
       - name: S3_ASSET_KEY
         value: industry/mobile/tak-situational-demo/ditto_identity_qr.png
       - name: S3_ASSET_REGION
         value: us-east-1
-      # Mission reports, under their own prefix in the shared demos bucket. The
-      # prod role needs s3:PutObject and s3:GetObject on that prefix before this
-      # works; until then the endpoints answer 503.
+      # Mission reports.
       - name: REPORT_S3_BUCKET
         value: industry-solutions-demos
       - name: REPORT_S3_PREFIX
@@ -104,13 +109,15 @@ sidecarContainers:
       - name: REPORT_S3_REGION
         value: us-east-1
 
+# AWS access for the backend: the shared production role. See
+# docs/INTERNAL_DEPLOY_MAINTENANCE.md for what it does not cover yet.
 serviceAccount:
   enabled: true
   irsa:
     accountId: "275662791714"
     roleName: "kanopy-prod-cicd-irsa"
 
-## Kanopy security and ownership (requires web-app chart v4.30.0+)
+# Kanopy security and ownership (web-app chart v4.30.0+).
 security:
   dataClassification: "Internal"
   dataDesignation: ["MI"]

@@ -1,15 +1,11 @@
 env:
   NODE_ENV: staging
-  # Backend API URL — localhost for multi-container pod (frontend + backend sidecar in same pod)
+  # The backend runs as a sidecar in the same pod.
   BACKEND_URL: http://localhost:8000
 
-## Secrets — set via: helm ksec set <secret-group> KEY="value"
-# Top-level envSecrets are injected into the PRIMARY container only, which is
-# the Next.js frontend. It reads just CARTO_API_KEY (and BACKEND_URL above), so
-# that is the only secret it gets. Every backend credential — MongoDB, Ditto,
-# LLM, Genymotion — is wired to the backend sidecar below via secretKeyRef, so
-# the frontend process never holds them. (This also stops the not-yet-
-# provisioned BRAVO keys from being required by the frontend container.)
+# Secrets come from the `tak-situational-demo` group:
+#   helm ksec set tak-situational-demo KEY="value"
+# envSecrets reach the frontend container only. The backend's are wired below.
 envSecrets:
   CARTO_API_KEY: tak-situational-demo
 
@@ -52,16 +48,19 @@ sidecarContainers:
           secretKeyRef:
             name: tak-situational-demo
             key: LLM_MODEL
+      # Simulated devices. Optional: without them missions run on real devices only.
       - name: GENYMOTION_PAAS_HOST_ALPHA
         valueFrom:
           secretKeyRef:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_HOST_ALPHA
+            optional: true
       - name: GENYMOTION_PAAS_TOKEN_ALPHA
         valueFrom:
           secretKeyRef:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_TOKEN_ALPHA
+            optional: true
       - name: GENYMOTION_PAAS_HOST_BRAVO
         valueFrom:
           secretKeyRef:
@@ -74,9 +73,7 @@ sidecarContainers:
             name: tak-situational-demo
             key: GENYMOTION_PAAS_TOKEN_BRAVO
             optional: true
-      # EC2 instance ids for on-demand start/stop. Optional: unset, the backend
-      # treats the device as always-on and never calls EC2. Distinct from the
-      # TOKEN above, which is handed to the browser — see docs/adr/0001.
+      # Instance ids. Set, the backend powers the devices on and off with the mission.
       - name: GENYMOTION_PAAS_INSTANCE_ALPHA
         valueFrom:
           secretKeyRef:
@@ -91,28 +88,20 @@ sidecarContainers:
             optional: true
       - name: GENYMOTION_EC2_REGION
         value: us-east-1
-      # Offers simulated actors in the mission wizard. Internal deployments only:
-      # it needs the GENYMOTION_PAAS_* instances above, which nobody outside
-      # MongoDB can provision. Surfaced via GET /api/features, so the choice
-      # stays hidden on local/self-hosted runs where this is unset.
+      # Offer simulated devices in the mission wizard.
       - name: ENABLE_SIMULATE
         value: "true"
-      # One operator at a time. While a mission runs, only the browser that started
-      # it can use the app; anyone else sees a wait screen until it ends. Left unset
-      # on development runs, which are opened from several machines at once.
+      # One operator at a time; anyone else sees a wait screen.
       - name: SINGLE_SESSION
         value: "true"
-      # Private S3 asset (Ditto mesh join QR) read by the backend sidecar. S3 creds come
-      # from IRSA (s3:GetObject on industry-solutions-demos/industry/mobile/*).
+      # Mesh-join QR.
       - name: S3_ASSET_BUCKET
         value: industry-solutions-demos
       - name: S3_ASSET_KEY
         value: industry/mobile/tak-situational-demo/ditto_identity_qr.png
       - name: S3_ASSET_REGION
         value: us-east-1
-      # Mission reports. The bucket is the shared demos bucket; reports live
-      # under their own prefix. The role's tak-situational-demo-reports policy
-      # grants s3:PutObject, s3:GetObject and s3:DeleteObject on that prefix.
+      # Mission reports.
       - name: REPORT_S3_BUCKET
         value: industry-solutions-demos
       - name: REPORT_S3_PREFIX
@@ -120,19 +109,14 @@ sidecarContainers:
       - name: REPORT_S3_REGION
         value: us-east-1
 
-## AWS IRSA
-# A role dedicated to this app, assumable only by its own service account
-# (industrysolutions:tak-situational-demo-sa). It grants ec2:StartInstances and
-# ec2:StopInstances on the two Genymotion instances and nothing else. The shared
-# kanopy-staging-cicd-irsa role is deliberately not used — its trust policy allows
-# every service account in the namespace. See docs/adr/0001.
+# AWS access for the backend: a role dedicated to this app. See docs/adr/0001.
 serviceAccount:
   enabled: true
   irsa:
     accountId: "275662791714"
     roleName: "tak-situational-demo-irsa"
 
-## Kanopy security and ownership (requires web-app chart v4.30.0+)
+# Kanopy security and ownership (web-app chart v4.30.0+).
 security:
   dataClassification: "Internal"
   dataDesignation: ["MI"]

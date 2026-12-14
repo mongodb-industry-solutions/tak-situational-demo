@@ -101,8 +101,15 @@ model, deployment, external dependencies — rather than every commit.
 - The devices of a simulated mission power off about 20 seconds after it ends,
   not immediately, so they first receive its archive. The pending power-off is
   stored on the mission, so a backend restart cannot leave them running.
+- `environment/production.yaml` carries the same settings as staging, including
+  the instance ids and their region. All the simulated-device secrets are
+  optional in both, so a secret without them hides the feature instead of
+  stopping the pod.
 - A mission can be started while the previous one's devices are still shutting
   down. The view waits for them and the backend starts them again.
+- The simulated devices' security group admits Kanopy staging's egress pool on
+  port 443, so the deployed backend can probe and drive them. Production's pool
+  is not admitted, and there is no production pipeline.
 
 - A new mission starts with no devices. `track` holds only each device's latest
   position, so a device that reported during an earlier mission kept showing up

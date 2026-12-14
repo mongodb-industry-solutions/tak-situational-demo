@@ -36,6 +36,9 @@ SAMPLE = "mission_track_sample"
 
 STATUS_ACTIVE = "active"
 STATUS_COMPLETED = "completed"
+# Inserted but not yet visible. The recorder attaches to an active mission, so a
+# new one stays pending until its reset has run.
+STATUS_PENDING = "pending"
 
 
 class MissionAlreadyActive(Exception):
@@ -124,6 +127,20 @@ def _serialise(doc: dict) -> dict:
 
 
 # ── Reads ──────────────────────────────────────────────────────────────────
+def ensure_indexes() -> None:
+    """The index that enforces one mission at a time.
+
+    Created here, not only by the postinit job, because a database that predates
+    it would otherwise enforce nothing. Idempotent.
+    """
+    _db.get_collection(MISSION).create_index(
+        "active_slot",
+        unique=True,
+        partialFilterExpression={"active_slot": True},
+        name="one_active_mission",
+    )
+
+
 def active() -> dict | None:
     """The single in-progress mission, or None.
 
@@ -420,7 +437,10 @@ def create(
         "goal": goal,
         # Fixed for the life of the mission. See MODE_SIMULATED / MODE_REAL.
         "mode": mode if mode in MODES else MODE_REAL,
-        "status": STATUS_ACTIVE,
+        # Pending until the reset below has run. The recorder only attaches to an
+        # active mission, so inserting as active first let it seed the previous
+        # mission's positions into this one's samples before they were cleared.
+        "status": STATUS_PENDING,
         "favorite": False,
         "created_by": _COMMAND_UID,
         # Who may use the mission where one operator at a time is enforced: the
@@ -447,6 +467,11 @@ def create(
         # there before ATAK opens.
         "device_starts": device_starts if mode == MODE_SIMULATED else None,
     }
+    # Present only while the mission occupies the single slot, so the partial
+    # unique index on it rejects a second start whether this one is still pending
+    # or already active. The index on `status` alone cannot, since pending and
+    # active are different values.
+    doc["active_slot"] = True
     try:
         _db.get_collection(MISSION).insert_one(doc)
     except DuplicateKeyError:
@@ -454,12 +479,15 @@ def create(
     reset_tracks()
     # Normally nothing: the previous mission archived its own events when it
     # ended. Anything found here was retired while the devices were off.
-    stale = archive_events() if mode == MODE_SIMULATED else 0
-    if stale:
-        _db.get_collection(MISSION).update_one(
-            {"_id": doc["_id"]}, {"$set": {"resync_devices": True}}
-        )
+    if mode == MODE_SIMULATED and archive_events():
         doc["resync_devices"] = True
+    # One update, so the recorder never sees the mission before its reset, and
+    # never sees it active with resync_devices still false.
+    _db.get_collection(MISSION).update_one(
+        {"_id": doc["_id"]},
+        {"$set": {"status": STATUS_ACTIVE, "resync_devices": doc["resync_devices"]}},
+    )
+    doc["status"] = STATUS_ACTIVE
     return doc
 
 
@@ -505,7 +533,12 @@ def enforce_limits() -> str | None:
 def complete(mission_id: str) -> bool:
     """Close a mission. Returns False when it does not exist or is already closed."""
     current = get(mission_id)
-    changes: dict = {"status": STATUS_COMPLETED, "completed_at_ms": _now_ms()}
+    changes: dict = {
+        "status": STATUS_COMPLETED,
+        "completed_at_ms": _now_ms(),
+        # Frees the single slot. Left set, no later mission could start.
+        "active_slot": None,
+    }
     if current and current.get("mode") == MODE_SIMULATED:
         # Recorded, not held in memory, so a restart cannot leave them running.
         changes["power_off_pending"] = True
@@ -516,14 +549,40 @@ def complete(mission_id: str) -> bool:
         return False
     # Retired now, while the devices are still up to receive it. A device that
     # is off when this happens would show these again on its next start.
-    if mission.get("mode") == MODE_SIMULATED:
-        try:
-            archive_events()
-        except Exception:
-            logging.getLogger("missions").warning(
-                "could not archive events for %s", mission_id, exc_info=True
-            )
+    if mission.get("mode") == MODE_SIMULATED and not _retire(mission_id):
+        # Recorded, not logged and forgotten: the power-off sweep retries it, so
+        # a transient failure cannot leave the events on the mesh.
+        _db.get_collection(MISSION).update_one(
+            {"_id": mission_id}, {"$set": {"archive_pending": True}}
+        )
     return True
+
+
+def _retire(mission_id: str) -> bool:
+    """Retire the live events, logging rather than raising on failure."""
+    try:
+        archive_events()
+        return True
+    except Exception:
+        logging.getLogger("missions").warning(
+            "could not archive events for %s", mission_id, exc_info=True
+        )
+        return False
+
+
+def clear_archive_pending() -> None:
+    """A pending archive has been retried and succeeded."""
+    _db.get_collection(MISSION).update_many(
+        {"archive_pending": True}, {"$set": {"archive_pending": False}}
+    )
+
+
+def archive_pending() -> bool:
+    """Whether a completed simulated mission never finished retiring its events."""
+    return (
+        _db.get_collection(MISSION).find_one({"archive_pending": True}, {"_id": 1})
+        is not None
+    )
 
 
 def power_off_due(grace_ms: int) -> int | None:

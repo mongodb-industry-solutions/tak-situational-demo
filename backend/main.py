@@ -35,6 +35,8 @@ async def lifespan(app: FastAPI):
     is running (it just idles), and it must never be able to take the API down,
     so it owns its own error handling.
     """
+    # Before the recorder, which reads the mission collection on its first loop.
+    await asyncio.to_thread(missions_db.ensure_indexes)
     stop_recorder = recorder.start()
     # Closes a mission that outlives its idle limit or its hard cap. Runs here,
     # not on a request, so it fires even when nobody is watching.

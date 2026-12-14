@@ -187,9 +187,17 @@ def _power_off_if_due() -> None:
     if not ended:
         return
     # Cancelling an emergency writes a new alert after the mission's archive.
-    # Retire it too, unless a mission that owns the live data has started.
-    if _park(ended) and not missions.active():
-        missions.archive_events()
+    # Retire it too, and retry an archive the completion could not finish,
+    # unless a mission that owns the live data has started.
+    if not missions.active() and (missions.archive_pending() or _park(ended)):
+        try:
+            missions.archive_events()
+        except Exception:
+            # Leave the power-off pending so the next pass retries the archive
+            # before the devices are stopped.
+            logger.warning("could not archive events before power-off", exc_info=True)
+            return
+        missions.clear_archive_pending()
     if stop_managed():
         missions.clear_power_off()
 

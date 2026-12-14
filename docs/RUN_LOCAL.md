@@ -27,6 +27,25 @@ OpenStreetMap basemap tiles.
 | `helm`                               | `brew install helm`                                                        |
 | `openssl`, `curl`, `python3`, `lsof` | ship with macOS; on Linux, `lsof` may need installing (`apt install lsof`) |
 
+### Kubeconfig
+
+The local stack uses its **own** kubeconfig, so an ambient `KUBECONFIG` (a
+corporate cluster, say) can never redirect `kubectl` at the wrong cluster:
+
+- Default path: `~/.kube/tak-situational-demo-config` (override with `KIND_KUBECONFIG`).
+- `setup.sh` creates the cluster with `--kubeconfig "$KIND_KUBECONFIG"` and
+  exports `KUBECONFIG` for every `kubectl` call; `verify.sh` / `reset.sh` /
+  `pull-models.sh`, and the `make status` / `make logs` / `make pair` /
+  `make rebuild` targets, all use the same file.
+- To drive the cluster by hand, `make kubeconfig` prints the export line, or use
+  it inline: `KUBECONFIG=~/.kube/tak-situational-demo-config kubectl -n tak get pods`.
+
+Without this, a corporate kubeconfig refresh part-way through `make setup` can
+silently switch the context — you get a `Forbidden` from a corporate identity in
+the middle of the run, and `make verify` afterwards claims it "cannot reach a
+cluster" while the stack is perfectly healthy. See
+[troubleshooting](troubleshooting.md#kubectl-uses-the-wrong-cluster-or-cannot-reach-a-cluster).
+
 ### Hardware
 
 - **32 GB RAM recommended.** The budget: Ops Manager (~4 GB) + its 3-member
@@ -145,9 +164,11 @@ make verify
 Checks each layer in the order data actually flows, so the first failure tells
 you where the pipeline broke: workloads → MongoDB EA (including that all five
 collections really have `changeStreamPreAndPostImages` enabled) → Big Peer →
-connector → HTTP surface → **a live MongoDB → Ditto round-trip** (writes a probe
-document into MongoDB and reads it back through the Big Peer HTTP API with DQL,
-then cleans up) → the AI panel.
+connector → HTTP surface → **the mission write gate** (creates a throwaway
+mission, proves writes are refused without one and read-only after it is
+completed, then deletes it) → **a live MongoDB → Ditto round-trip** (writes a
+probe document into MongoDB and reads it back through the Big Peer HTTP API
+with DQL, then cleans up) → the AI panel.
 
 The AI panel is a required check — `setup.sh` pulls the model synchronously, so
 a missing model is a real failure. Truly optional pieces (ATAK devices,
@@ -187,6 +208,7 @@ ADMIN_PW=$(kubectl -n mongodb get secret tak-mongodb-tak-admin-admin \
   -o jsonpath='{.data.password}' | openssl base64 -d -A)
 echo "mongodb://admin:${ADMIN_PW}@localhost:27017/?authSource=admin&directConnection=true"
 # data lives in db `tak_demo`: track · mapitem · chat · file · alert
+#   (+ ai_sessions · mission · mission_track_sample)
 ```
 
 **Ops Manager** — <http://localhost:8080>:
@@ -198,6 +220,41 @@ kubectl -n mongodb get secret ops-manager-admin-secret -o jsonpath='{.data.Passw
 
 Worth opening at least once: it is the same control plane a customer running EA
 on-prem uses, showing the automation agent and deployment topology.
+
+---
+
+## Running a mission
+
+The dashboard is mission-scoped: with no mission running it shows the mission
+wizard, and every panel is filtered to the mission you are in.
+
+1. **Start a mission** — name, description, goal. Recording starts immediately.
+2. **Add devices** — the wizard shows the mesh-join QR (the same values `make
+pair` prints). Units appear in the actor list as they check in.
+3. **Operate** — chat, markers, photos, PLI and AI all stream in and are
+   recorded.
+4. **Complete** — the nav bar's _Complete_ action closes the mission. It becomes
+   read-only: chat, markers, deletes and the AI panel are refused from then on.
+
+Replay a finished mission from **Missions** in the nav bar (or `/missions`). The
+player scrubs a timeline: units move, chat and markers appear, and recorded AI
+turns land in order. Favorites pin a mission to the top of the list; deleting one
+removes the mission, its recorded positions and its AI conversation — never the
+synced collections.
+
+Notes:
+
+- **One mission at a time.** Starting a second one `409`s; complete the first.
+- **A mission ends by itself** after 5 minutes with no dashboard open, and after
+  20 minutes regardless. The nav bar counts down both.
+- Missions here run on real devices. The wizard offers simulated devices only
+  where they are configured, which is the internal deployment.
+- A past mission **cannot be opened while one is active**.
+- Missions are a command-side concept — devices never see them, so the connector
+  and the ATAK plugin are unaffected.
+- Movement history comes from the `track` change stream, recorded into
+  `mission_track_sample`. If the backend restarts mid-mission there may be a
+  short gap in a device's track; live positions are unaffected.
 
 ---
 
@@ -216,8 +273,8 @@ on-prem uses, showing the automation agent and deployment topology.
 ### What you need
 
 - At least two **physical** Android devices running **Android 13 or later** with
-  at least 4 GB of RAM (the mesh uses BLE / Wi-Fi Direct; emulators can't do
-  that — which is what the paused Genymotion work was about).
+  at least 4 GB of RAM (the mesh uses BLE / Wi-Fi Direct, which emulators
+  can't do).
 - **ATAK CIV** — free from [tak.gov](https://tak.gov), or Google Play. Open it
   once and grant **all** permissions, especially location. Don't rush this.
 - The **Ditto ATAK Plugin** APK. Not publicly downloadable — ask Ditto, or the
@@ -251,7 +308,12 @@ on-prem uses, showing the automation agent and deployment topology.
    using an `OnlinePlayground` identity targets Ditto Cloud by _default_. It
    needs the custom auth URL, the websocket URL **and** cloud sync off before it
    will talk to your Big Peer.
-5. Move around outdoors with GPS active. `track` documents should appear in
+5. **Turn on Auto Sync.** Open the plugin's panel (Tools → **Ditto**) and press
+   the play button in its header; ATAK confirms with "Enabled Auto Sync". On a
+   fresh install it is off. Without it the device still shares its position and
+   its chat, but a marker placed on it stays on it until it is sent by hand to
+   the **Ditto** contact.
+6. Move around outdoors with GPS active. `track` documents should appear in
    MongoDB within seconds, and markers on the map.
 
 ### Why `nip.io`

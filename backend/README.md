@@ -36,9 +36,15 @@ degrades to a disabled feature rather than a startup failure.
 ## Layout
 
 ```
-main.py              app wiring, /api/health, /api/features
+main.py              app wiring, /api/health, /api/features, mission limits
+recorder.py          records device positions while a mission is active
+reports.py           mission report PDF
+storage.py           object storage for reports (S3, or SeaweedFS locally)
+device_prep.py       sets a simulated device up for a mission, and parks it after
 db/mdb.py            MongoDBConnector + the shared `db` singleton
+db/missions.py       mission model: lifecycle, limits, archive, access
 routers/
+  missions.py        /api/missions          start, complete, replay timeline, report
   tracks.py          GET  /api/tracks       PLI positions
   mapitems.py        GET  POST  DELETE      map graphics (tombstoning delete)
   chat.py            GET  POST              comms feed
@@ -47,7 +53,7 @@ routers/
   telemetry.py       GET  /api/telemetry    speed/course/altitude derived from `track`
   systemai.py        POST /api/systemai     LEAFY-AI agent (Ollama | Anthropic gateway)
   ditto.py           GET  /api/ditto/qr     ATAK mesh-join QR + /identity
-  genymotion.py      paused — Simulate view device lifecycle
+  genymotion.py      /api/genymotion        simulated device state; powers the instances with the mission
 ```
 
 ## Conventions
@@ -56,6 +62,11 @@ routers/
 - Import the singleton — `from db.mdb import db as _db` — never construct
   `MongoDBConnector()` again.
 - **Always filter `{"_r": False}`.** `_r` is the Ditto ATAK soft-delete flag.
+  The exception is reading a mission's history, which uses
+  `missions.recorded()` so events retired at the end of a simulated mission
+  still appear.
+- **A route handler that only does blocking work is a plain `def`.** pymongo
+  and boto3 are synchronous; inside an `async def` they hold the event loop.
 - Serialise `_id` with `str(...)` before returning JSON.
 - **Import optional dependencies lazily**, inside the function that needs them
   (`boto3`, `anthropic`, `qrcode`, `httpx`). The same image runs where a given
@@ -68,5 +79,6 @@ routers/
 ## Lint
 
 ```bash
-make lint     # from the repo root — same as CI
+make lint     # from the repo root — ruff check and format check, same as CI
+make format   # rewrite in ruff's format
 ```

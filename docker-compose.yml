@@ -1,5 +1,9 @@
 services:
+  # The base services are the local-against-backend/.env stack. They are behind a
+  # profile so `docker compose --profile development up` runs ONLY the dev stack
+  # and the two don't fight over ports 8000 and 3000.
   tak-situational-backend:
+    profiles: ["local"]
     build:
       context: .
       dockerfile: Dockerfile.backend
@@ -10,6 +14,34 @@ services:
       - "8000:8000"
     restart: unless-stopped
     container_name: tak-situational-backend
+
+  # Development run: the same images the deploy builds, pointed at the cloud
+  # services instead of the self-hosted kind stack. For testing a change before
+  # pushing to staging. See docs/INTERNAL_DEPLOY_MAINTENANCE.md.
+  #
+  #   docker compose --profile development up --build
+  #
+  # Config comes from backend/.env (gitignored; copy backend/.env.example). AWS
+  # credentials are NOT in that file — they come from the host's AWS profile,
+  # mounted read-only below, because the S3 mesh-join QR and the Genymotion
+  # start/stop both use the default boto3 chain. On Kanopy the pod gets those
+  # through IRSA instead, so this mount exists only here.
+  tak-situational-backend-dev:
+    profiles: ["development"]
+    build:
+      context: .
+      dockerfile: Dockerfile.backend
+    image: tak-situational-backend:latest
+    env_file:
+      - backend/.env
+    environment:
+      - AWS_PROFILE=${AWS_PROFILE:-dittocloud}
+      - AWS_SDK_LOAD_CONFIG=1
+    volumes:
+      - ${HOME}/.aws:/root/.aws:ro
+    ports:
+      - "8000:8000"
+    container_name: tak-situational-backend-dev
   tak-situational-frontend:
     build:
       context: .
@@ -23,3 +55,17 @@ services:
       - tak-situational-backend
     restart: unless-stopped
     container_name: tak-situational-frontend
+    profiles: ["local"]
+  tak-situational-frontend-dev:
+    profiles: ["development"]
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+    image: tak-situational-frontend:latest
+    ports:
+      - "3000:8080"
+    environment:
+      - BACKEND_URL=http://tak-situational-backend-dev:8000
+    depends_on:
+      - tak-situational-backend-dev
+    container_name: tak-situational-frontend-dev

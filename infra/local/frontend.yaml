@@ -48,7 +48,7 @@ env:
   #
   # ENABLE_SIMULATE is deliberately NOT set here: it is read by the BACKEND and
   # reported to the browser via GET /api/features, so there is exactly one place
-  # that decides whether the Simulate view exists.
+  # that decides whether simulated missions are offered.
 
 resources:
   requests:

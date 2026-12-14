@@ -135,6 +135,7 @@ steps:
     commands:
       - pip install ruff
       - ruff check backend/
+      - ruff format --check backend/
     when:
       event:
         - pull_request

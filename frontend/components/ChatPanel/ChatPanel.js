@@ -184,7 +184,7 @@ function FileCard({ file, onClick }) {
 }
 
 export default function ChatPanel({ callsigns }) {
-  const { messages, loading, bottomRef, draft, setDraft, sending, sendMessage, sendQuick } = useChatPanel(callsigns);
+  const { messages, loading, bottomRef, draft, setDraft, sending, sendError, sendMessage, sendQuick } = useChatPanel(callsigns);
   const { files, loading: filesLoading, deleteFile } = useFilePanel(callsigns);
   const [activeTab, setActiveTab] = useState("CHAT");
   const [selected, setSelected] = useState(null);
@@ -282,7 +282,14 @@ export default function ChatPanel({ callsigns }) {
 
       {/* Free-text input — CHAT tab only */}
       {activeTab === "CHAT" && (
-        <div style={{ padding: "8px 12px", borderTop: `1px solid ${palette.gray.dark2}`, display: "flex", gap: "8px", flexShrink: 0 }}>
+        <div style={{ padding: "8px 12px", borderTop: `1px solid ${palette.gray.dark2}`, display: "flex", gap: "8px", flexShrink: 0, flexWrap: "wrap" }}>
+          {sendError && (
+            // Sends 409 once a mission is complete (or before one starts). The
+            // reason matters: "mission closed" is not "the demo is broken".
+            <div style={{ width: "100%", color: palette.red.base, fontSize: "10px", fontFamily: "monospace", lineHeight: 1.4 }}>
+              ⚠ {sendError}
+            </div>
+          )}
           <input
             type="text"
             value={draft}

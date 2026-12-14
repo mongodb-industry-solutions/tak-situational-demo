@@ -113,7 +113,10 @@ model, deployment, external dependencies — rather than every commit.
 - The simulated devices' security group admits the Kanopy staging and prod egress
   pools on port 443, so a deployed backend can probe and drive them.
 - Production uses `ist-genymotion-prod-irsa`, the same permissions as staging's
-  role but trusted by the prod cluster. There is still no production pipeline.
+  role but trusted by the prod cluster.
+- Production has its own Drone pipeline. A push to `main` builds its own images,
+  in their own repositories, and deploys the Helm release
+  `tak-situational-demo-prod`. A staging build can never be what prod runs.
 
 - A new mission starts with no devices. `track` holds only each device's latest
   position, so a device that reported during an earlier mission kept showing up

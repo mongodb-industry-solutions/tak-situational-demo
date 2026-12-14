@@ -86,14 +86,15 @@ sidecar. They talk over `localhost`, which is why `BACKEND_URL` is
 
 ### Environments
 
-| Branch    | Drone pipeline          | Kanopy API server              | Values                        |
-| --------- | ----------------------- | ------------------------------ | ----------------------------- |
-| `staging` | `staging-combined`      | `api.staging.corp.mongodb.com` | `environment/staging.yaml`    |
-| `main`    | — (**no pipeline yet**) | `api.prod.corp.mongodb.com`    | `environment/production.yaml` |
+| Branch    | Drone pipeline     | Kanopy API server              | Values                        |
+| --------- | ------------------ | ------------------------------ | ----------------------------- |
+| `staging` | `staging-combined` | `api.staging.corp.mongodb.com` | `environment/staging.yaml`    |
+| `main`    | `production`       | `api.prod.corp.mongodb.com`    | `environment/production.yaml` |
 
-> `production.yaml` exists but **no Drone pipeline references it** — production
-> is not continuously deployed today. Deploy it by hand, or add a pipeline
-> mirroring the staging one.
+> A push to `main` builds prod's own images and deploys them, the same way a
+> push to `staging` does. Prod's images live in their own repositories
+> (`tak-situational-demo-backend-prod`, `tak-situational-demo-frontend-prod`), so
+> a staging build can never be what prod runs.
 
 Staging URL: `https://tak-situational-demo.industrysolutions.staging.corp.mongodb.com`
 
@@ -277,12 +278,12 @@ Verify: `helm ksec list tak-situational-demo`
 
 At drone.corp.mongodb.com, on the repo:
 
-| Secret                     | Value                                                         |
-| -------------------------- | ------------------------------------------------------------- |
-| `ecr_access_key`           | AWS key with ECR push rights                                  |
-| `ecr_secret_key`           | matching secret                                               |
-| `staging_kubernetes_token` | Kanopy staging service-account token                          |
-| `prod_kubernetes_token`    | Kanopy production token (unused until a prod pipeline exists) |
+| Secret                     | Value                                            |
+| -------------------------- | ------------------------------------------------ |
+| `ecr_access_key`           | AWS key with ECR push rights                     |
+| `ecr_secret_key`           | matching secret                                  |
+| `staging_kubernetes_token` | Kanopy staging service-account token             |
+| `prod_kubernetes_token`    | Kanopy production token, used by the prod deploy |
 
 ### 8. Trigger the first deploy
 
@@ -341,7 +342,10 @@ Push to `staging`. Drone builds and deploys.
 
 ### Known limitations
 
-- **No production pipeline.** Only `staging` auto-deploys.
+- **Production deploys on a push to `main`.** Its own pipeline builds its own
+  images and deploys the Helm release `tak-situational-demo-prod` at
+  `tak-situational-demo.industrysolutions.prod.corp.mongodb.com`. It has not been
+  deployed yet.
 - **Connector config is not in version control.** The cloud connector lives in
   the Ditto Portal, so it can drift from
   `infra/k8s/ditto/30-mongo-connector.yaml` (which describes the self-hosted
@@ -364,8 +368,8 @@ Push to `staging`. Drone builds and deploys.
   `ec2:StopInstances` on the two instance ARNs plus `ec2:DescribeInstances`.
   `environment/staging.yaml` points at that role, and the chart's service account
   (`tak-situational-demo-sa`) is the one its trust policy allows. Production has
-  the same arrangement under `ist-genymotion-prod-irsa`, but there is no
-  production pipeline, so none of it runs there yet.
+  the same arrangement under `ist-genymotion-prod-irsa`. Production deploys on a
+  push to `main`, and it has not been deployed yet.
 - **The simulated devices.** ALPHA (`i-06e01625d532c2807`) and BRAVO
   (`i-0e9cd2a3e5f1d8645`) are in `us-east-1`, account `275662791714`, launched
   from the Android 16 AMI (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace

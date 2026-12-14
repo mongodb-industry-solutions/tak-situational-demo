@@ -19,17 +19,20 @@ model, deployment, external dependencies — rather than every commit.
   endpoint answers, so the player is never handed an address for a box that is
   still booting. See [ADR 0001](docs/adr/0001-genymotion-instance-lifecycle.md).
 - Architecture decision records, under `docs/adr/`.
-- A dedicated IRSA role, `tak-situational-demo-irsa`, assumable only by this
-  app's service account. Staging now references it instead of the shared
-  `kanopy-staging-cicd-irsa` role. See
+- The backend assumes `ist-genymotion-staging-irsa` on staging and
+  `ist-genymotion-prod-irsa` on prod, instead of the namespace-wide
+  `kanopy-*-cicd-irsa` roles. Those two are shared by the Industry Solutions demos
+  that power Genymotion instances, but unlike the namespace-wide roles they trust
+  an explicit list of service accounts, because start and stop on an instance
+  would let one demo take another's devices down. A demo is added by appending
+  its service account and its instance ARNs. See
   [ADR 0001](docs/adr/0001-genymotion-instance-lifecycle.md).
-- The role can read and write mission reports. A separate policy,
-  `tak-situational-demo-reports`, grants `s3:PutObject`, `s3:GetObject` and
-  `s3:DeleteObject` on
-  `arn:aws:s3:::industry-solutions-demos/industry/mobile/tak-situational-demo/reports/*`
-  and nothing else. The same policy grants `s3:GetObject` on the mesh-join QR,
-  `industry/mobile/tak-situational-demo/ditto_identity_qr.png`, and only that
-  object.
+- The same role can read and write this demo's mission reports (`s3:PutObject`,
+  `s3:GetObject` and `s3:DeleteObject` on
+  `arn:aws:s3:::industry-solutions-demos/industry/mobile/tak-situational-demo/reports/*`)
+  and read its mesh-join QR
+  (`industry/mobile/tak-situational-demo/ditto_identity_qr.png`, that object
+  only). Each demo's S3 access is its own statement in the shared policy.
 - A development run, `make dev-up`, that runs the same Docker images the deploy
   builds but pointed at the cloud services. It is for testing a change before
   deploying and is documented in `docs/INTERNAL_DEPLOY_MAINTENANCE.md`, separate
@@ -109,9 +112,8 @@ model, deployment, external dependencies — rather than every commit.
   down. The view waits for them and the backend starts them again.
 - The simulated devices' security group admits the Kanopy staging and prod egress
   pools on port 443, so a deployed backend can probe and drive them.
-- Production gets its own role, `tak-situational-demo-irsa-prod`, with the same
-  permissions as staging's but trusted by the prod cluster. There is still no
-  production pipeline.
+- Production uses `ist-genymotion-prod-irsa`, the same permissions as staging's
+  role but trusted by the prod cluster. There is still no production pipeline.
 
 - A new mission starts with no devices. `track` holds only each device's latest
   position, so a device that reported during an earlier mission kept showing up

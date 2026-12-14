@@ -261,7 +261,7 @@ APKs, and the ATAK CIV SDK checkout. **Never** move anything from there into
   anything on a device by hand. The backend powers the instances only when
   `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set, through the default AWS credential
   chain: an AWS profile on the development run, the dedicated
-  `tak-situational-demo-irsa` role on Kanopy.
+  `ist-genymotion-staging-irsa` role on Kanopy.
 - **The device-screen token doubles as the device API password.** Every
   dashboard viewer receives it, and that API can run shell commands on the
   emulator. Only the instances' security group limits who can use it.

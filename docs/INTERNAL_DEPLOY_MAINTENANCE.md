@@ -217,10 +217,10 @@ it to the shared bucket and let the backend stream it via `/api/ditto/qr`:
 s3://industry-solutions-demos/industry/mobile/tak-situational-demo/ditto_identity_qr.png
 ```
 
-Staging's role (`tak-situational-demo-irsa`, account `275662791714`) has
-`s3:GetObject` on that exact key, granted by the `tak-situational-demo-reports`
-policy. The grant is the one object, not the whole `industry/mobile/` prefix.
-Production's role (`tak-situational-demo-irsa-prod`) carries the same policy.
+The role the backend assumes (`ist-genymotion-staging-irsa` on staging,
+`ist-genymotion-prod-irsa` on prod, account `275662791714`) has `s3:GetObject` on
+that exact key. The grant is the one object, not the whole `industry/mobile/`
+prefix.
 
 > Self-hosted runs don't need this at all — the backend generates the QR
 > in-process from the Big Peer values. The S3 path is only taken when
@@ -360,13 +360,12 @@ Push to `staging`. Drone builds and deploys.
   things are known to be outstanding before a simulated mission can work there:
   the instance ids are not in the `tak-situational-demo` secret. The rest is in
   place: the instances' security group admits Kanopy staging's egress pool on
-  443 (step 3), and staging's role (`tak-situational-demo-irsa`) has
-  `ec2:StartInstances` and `ec2:StopInstances` on the two instance ARNs plus
-  `ec2:DescribeInstances`. `environment/staging.yaml` points at that role, and
-  the chart's service account (`tak-situational-demo-sa`) is the one its trust
-  policy allows. Production has the same arrangement under
-  `tak-situational-demo-irsa-prod`, but there is no production pipeline, so none
-  of it runs there yet.
+  443 (step 3), and `ist-genymotion-staging-irsa` has `ec2:StartInstances` and
+  `ec2:StopInstances` on the two instance ARNs plus `ec2:DescribeInstances`.
+  `environment/staging.yaml` points at that role, and the chart's service account
+  (`tak-situational-demo-sa`) is the one its trust policy allows. Production has
+  the same arrangement under `ist-genymotion-prod-irsa`, but there is no
+  production pipeline, so none of it runs there yet.
 - **The simulated devices.** ALPHA (`i-06e01625d532c2807`) and BRAVO
   (`i-0e9cd2a3e5f1d8645`) are in `us-east-1`, account `275662791714`, launched
   from the Android 16 AMI (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace

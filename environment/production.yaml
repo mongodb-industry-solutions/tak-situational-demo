@@ -109,13 +109,13 @@ sidecarContainers:
       - name: REPORT_S3_REGION
         value: us-east-1
 
-# AWS access for the backend: a role dedicated to this app, trusted by the
-# Kanopy prod cluster. See docs/adr/0001.
+# AWS access for the backend: the shared Genymotion role for this cluster. See
+# docs/adr/0001.
 serviceAccount:
   enabled: true
   irsa:
     accountId: "275662791714"
-    roleName: "tak-situational-demo-irsa-prod"
+    roleName: "ist-genymotion-prod-irsa"
 
 # Kanopy security and ownership (web-app chart v4.30.0+).
 security:

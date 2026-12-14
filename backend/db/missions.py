@@ -143,6 +143,17 @@ def ensure_indexes() -> None:
     )
 
 
+def recover_pending() -> int:
+    """Drop reservations left behind by a backend that died mid-start.
+
+    A mission is inserted as pending and only then reset. If the process is gone
+    before that finishes, the row holds the single slot while active() ignores
+    it, so the UI shows nothing running and every later start is rejected.
+    """
+    result = _db.get_collection(MISSION).delete_many({"status": STATUS_PENDING})
+    return result.deleted_count
+
+
 def active() -> dict | None:
     """The single in-progress mission, or None.
 

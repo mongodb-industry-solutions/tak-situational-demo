@@ -36,6 +36,9 @@
   "overrides": {
     "postcss": ">=8.5.23",
     "@humanfs/node": ">=0.16.8",
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "read-package-json": {
+      "glob": "14.0.9"
+    }
   }
 }

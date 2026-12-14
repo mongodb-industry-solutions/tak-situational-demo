@@ -12,6 +12,8 @@ Lifecycle rules enforced here:
   • an active mission cannot be loaded for replay, nor deleted
 """
 
+import re
+
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
@@ -199,7 +201,14 @@ def get_mission_timeline(mission_id: str):
 
     events: dict = {}
     for name in missions.EVENT_COLLECTIONS:
-        docs = list(_db.get_collection(name).find({"b": window}, sort=[("b", 1)]))
+        # recorded(), not a plain find: a simulated mission's events are retired
+        # into tombstones when it ends, and the replay must still show them.
+        # _serialise presents those as live. An operator's own delete stays out.
+        docs = list(
+            _db.get_collection(name).find(
+                missions.recorded({"b": window}), sort=[("b", 1)]
+            )
+        )
         events[name] = [_serialise(d) for d in docs]
 
     ai: dict = {"session_id": mission.get("ai_session_id"), "messages": []}
@@ -286,7 +295,9 @@ def mission_report(mission_id: str):
         raise HTTPException(
             status_code=503, detail=f"Report storage failed: {exc}"
         ) from exc
-    filename = f"{mission.get('name', 'mission')}.pdf".replace(" ", "-")
+    # The name is typed by the operator, so it cannot be trusted inside a header.
+    filename = re.sub(r"[^A-Za-z0-9._-]", "-", mission.get("name") or "mission")
+    filename = filename.strip("-") or "mission"
     return Response(
         content=data,
         media_type="application/pdf",

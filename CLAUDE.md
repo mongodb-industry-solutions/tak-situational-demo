@@ -223,8 +223,8 @@ Key gotchas when editing infra:
 
 - Local: `kind`, via `scripts/setup.sh`.
 - Cloud (internal): Kanopy release `tak-situational-demo`, deployed from the
-  `staging` branch by Drone. See `docs/INTERNAL_DEPLOY_MAINTENANCE.md`. There is
-  currently **no production pipeline**.
+  `staging` branch by Drone, and `tak-situational-demo-prod` from `main` by the
+  `production` pipeline. See `docs/INTERNAL_DEPLOY_MAINTENANCE.md`.
 
 ## Private Material
 

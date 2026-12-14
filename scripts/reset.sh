@@ -33,6 +33,9 @@ if [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
 
+# Use the local stack's dedicated kubeconfig (isolated from any ambient KUBECONFIG).
+export KUBECONFIG="$(kind_kubeconfig)"
+
 CLUSTER="${KIND_CLUSTER:-tak-situational-demo}"
 NS_DITTO="ditto"; NS_APP="tak"; NS_DB="mongodb"
 

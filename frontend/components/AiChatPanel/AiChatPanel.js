@@ -1,6 +1,7 @@
 "use client";
 
 import { useAiChatPanel } from "./useAiChatPanel";
+import { useMissionScopeId } from "@/lib/hooks/useMission";
 
 function formatTime(ms) {
   try {
@@ -10,9 +11,16 @@ function formatTime(ms) {
 
 // `callsigns` (optional) scopes the AI to those units — pass the same list the
 // other panels on the page are filtered by.
-export default function AiChatPanel({ callsigns = null } = {}) {
+export default function AiChatPanel({ callsigns = null, missionId: missionIdProp = null, onMoment = null } = {}) {
+  const scopeId = useMissionScopeId();
+  const missionId = missionIdProp ?? scopeId;
   const { messages, thinking, draft, setDraft, sendMessage, bottomRef, status, canSend } =
-    useAiChatPanel(callsigns);
+    useAiChatPanel(callsigns, { missionId: missionIdProp, onMoment });
+
+  // The AI conversation belongs to a mission, so with none running the panel
+  // has nowhere to store one and every request would 409. Hide it rather than
+  // render something that can only fail.
+  if (!missionId) return null;
 
   // Render nothing until the status check resolves, then hide the panel
   // entirely when no LLM backend is configured. A clone with no Ollama and no

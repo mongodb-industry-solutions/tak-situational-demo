@@ -4,29 +4,46 @@ export const TALK_TRACK = [
     content: [
       {
         heading: "The Situation",
-        body: "Field units operate in environments where connectivity is unreliable or actively denied — terrain, interference, or deliberate jamming can cut off communication at any moment. Squads still need to coordinate, share positions, and report back to Command regardless of network conditions.",
+        body: "Field units operate where connectivity is unreliable or actively denied. Squads still need to coordinate, share positions, and report back to Command regardless of network conditions.",
       },
       {
         heading: "The Problem",
-        body: "Command needs a live operational picture — where are the units, are they active or out of contact, and what are they reporting? Traditional systems fail the moment connectivity drops. When a unit goes silent, Command loses all visibility into their last known position and has no way to distinguish a technical failure from a tactical emergency.",
+        body: "Command needs a live operational picture — where the units are, whether they are in contact, and what they are reporting. When a unit goes silent, Command should keep its last known position and know exactly when contact was lost.",
       },
       {
         heading: "What This Dashboard Shows",
         body: [
-          "Map markers — each pin is a field device. Green = actively syncing, grey = stale (last known position).",
-          "Node Status panel — which units are active and which have gone out of contact, with time since last update.",
-          "Comms Feed — messages sent from field devices, appearing in real time as connectivity is restored.",
-          "Staleness — when a unit loses connectivity, their marker turns grey. Command retains the last known position and knows exactly when contact was lost.",
+          "A live map. Green markers are units actively syncing; grey markers are stale, holding their last known position.",
+          "A node panel showing which units are in contact and how long since each was heard from.",
+          "A comms feed of messages from the field, appearing as connectivity allows.",
+          "An AI assistant that answers questions about the mission from the live data.",
+        ],
+      },
+    ],
+  },
+  {
+    heading: "Missions",
+    content: [
+      {
+        heading: "One Mission at a Time",
+        body: "The dashboard is always scoped to a single mission. Starting one asks for a name, with an optional description and goal, and recording begins the moment it starts. Only one mission can be live, and a new one starts with no devices — a unit appears only when it checks in. On the shared demo a live mission belongs to whoever started it: anyone else who opens the app is asked to wait until it ends. The presenter can bring in another browser with Share access in the top bar.",
+      },
+      {
+        heading: "How Long a Mission Runs",
+        body: [
+          "A mission ends when you mark it complete.",
+          "If nobody is watching, it closes itself after 5 minutes. Units still reporting do not keep it alive.",
+          "No mission runs longer than 20 minutes.",
+          "Both limits count down in the top bar while a mission is live.",
         ],
       },
       {
-        heading: "What You'll See",
-        body: [
-          "A live map with field device positions updating in real time as devices move.",
-          "Chat messages from the field appearing in the Comms Feed within seconds of being sent.",
-          "A device going offline: its marker turns grey and is marked STALE — last known position is preserved.",
-          "The device reconnecting: the marker instantly returns to green and the position updates — demonstrating seamless sync on reconnect.",
-        ],
+        heading: "Simulated or Real",
+        body: "Where emulated devices are available, a mission can be driven by them or by real ATAK devices. The choice is made when the mission starts and does not change. A simulated mission shows the device screens beside the map, with controls to move the units. Everywhere else, missions run on real devices only.",
+      },
+      {
+        heading: "Completed Missions",
+        body: "A completed mission is read-only. It can be replayed like a recording — play, pause, and scrub through everything that happened. The assistant can jump the replay to a moment, such as the first alert. A report of the mission can be downloaded, and downloading it again returns the same report.",
       },
     ],
   },
@@ -34,15 +51,15 @@ export const TALK_TRACK = [
     heading: "How It Works",
     content: [
       {
-        heading: "End-to-End Architecture",
-        body: "Android devices run ATAK CIV with the Ditto Edge Sync plugin installed. Ditto forms a secure peer-to-peer mesh between devices over BLE and Wi-Fi Direct — no infrastructure required. A Ditto Big Peer on Ditto Cloud acts as the coordination hub. The Ditto MongoDB Connector replicates all field data to MongoDB Atlas in real time the moment any device has connectivity. This dashboard reads from Atlas and updates automatically.",
+        heading: "End to End",
+        body: "Android devices run ATAK CIV with the Ditto Edge Sync plugin. Ditto forms a peer-to-peer mesh between them over BLE and Wi-Fi Direct, with no infrastructure required. A Ditto Big Peer reconciles that mesh, and the Ditto MongoDB Connector replicates it into MongoDB. This dashboard reads that data and writes command actions back.",
       },
       {
         heading: "Data Flow",
         body: [
-          "Field devices form a secure offline mesh — positions, chat, and map data sync peer-to-peer with no cell towers or satellite.",
-          "When any device reaches connectivity, the Ditto cloud hub reconciles the mesh state and pushes it to MongoDB Atlas.",
-          "This Command dashboard reads from Atlas and reflects the full operational picture in real time.",
+          "Field devices sync positions, chat, and map data peer-to-peer, with or without connectivity.",
+          "When any device reaches the Big Peer, the mesh state is reconciled and written to MongoDB.",
+          "The dashboard reflects the operational picture and records it against the running mission.",
         ],
       },
     ],
@@ -52,15 +69,15 @@ export const TALK_TRACK = [
     content: [
       {
         heading: "Flexible Document Model",
-        body: "ATAK produces different types of events — position updates, chat messages, map graphics — all with different shapes. MongoDB stores them as flexible documents with no rigid schema. When the team later adds biometric sensors or environmental readings, the new data simply appears alongside the existing records. No migrations, no downtime, no schema changes.",
+        body: "ATAK produces position updates, chat messages, and map graphics, each with a different shape. MongoDB stores them as documents without a rigid schema, so new kinds of field data sit alongside the existing records without a migration.",
       },
       {
         heading: "Queryable Encryption",
-        body: "Field device data is encrypted at rest using MongoDB Queryable Encryption. The encryption keys live only at Command. If a device is captured, the adversary cannot read location history, chat logs, or movement patterns — the data is cryptographically useless without Command's keys.",
+        body: "Field data can be encrypted at rest with MongoDB Queryable Encryption, with the keys held only at Command. A captured device yields nothing readable without those keys.",
       },
       {
-        heading: "Real-Time Sync at the Edge",
-        body: "MongoDB's real-time capabilities propagate field data to the command picture the moment a device comes online. Combined with Ditto's offline-first mesh, the architecture degrades gracefully in contested environments and recovers instantly when connectivity is restored.",
+        heading: "Real-Time at the Edge",
+        body: "Combined with Ditto's offline-first mesh, the picture degrades gracefully when connectivity drops and recovers the moment it returns. The last known position is kept throughout.",
       },
     ],
   },

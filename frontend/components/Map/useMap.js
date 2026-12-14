@@ -3,6 +3,7 @@
 import { useCallback } from "react";
 import { usePolling } from "@/lib/hooks/usePolling";
 import { filterByCallsign } from "@/lib/filterByCallsign";
+import { useMissionScopeId, missionQuery } from "@/lib/hooks/useMission";
 
 export function isStale(doc) {
   if (!doc.o) return false;
@@ -10,29 +11,34 @@ export function isStale(doc) {
 }
 
 export function useMap(callsigns) {
+  // Every read is scoped to the mission the operator is looking at. `qs` is a
+  // string so it is a stable dependency — a mission change restarts the polls.
+  const missionId = useMissionScopeId();
+  const qs = missionQuery(missionId);
+
   const fetchTracks = useCallback(async () => {
-    const res = await fetch("/api/tracks");
+    const res = await fetch(`/api/tracks${qs}`);
     if (!res.ok) throw new Error("Failed to fetch tracks");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const fetchMapitems = useCallback(async () => {
-    const res = await fetch("/api/mapitems");
+    const res = await fetch(`/api/mapitems${qs}`);
     if (!res.ok) throw new Error("Failed to fetch mapitems");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const fetchAlerts = useCallback(async () => {
-    const res = await fetch("/api/alerts");
+    const res = await fetch(`/api/alerts${qs}`);
     if (!res.ok) throw new Error("Failed to fetch alerts");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const fetchFiles = useCallback(async () => {
-    const res = await fetch("/api/files");
+    const res = await fetch(`/api/files${qs}`);
     if (!res.ok) throw new Error("Failed to fetch files");
     return res.json();
-  }, []);
+  }, [qs]);
 
   const { data: tracks, loading: tracksLoading } = usePolling(fetchTracks, 2000);
   const { data: mapitems, loading: mapitemsLoading } = usePolling(fetchMapitems, 2000);

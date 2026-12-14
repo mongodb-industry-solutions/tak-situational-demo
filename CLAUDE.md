@@ -1,6 +1,7 @@
 # CLAUDE.md — TAK Situational Demo
 
 ## SECURITY RULES
+
 - NEVER read, output, or search inside `.env` or `.env.*` files.
 - STOP immediately if you encounter API keys, credentials, passwords, or tokens.
 - Do not execute commands like `printenv`, `env`, `kubectl`, `helm` or `cat .env`.
@@ -87,14 +88,16 @@ connector uses 1:1 ID mapping (`fields: [_id]`).
 
 ## Collections
 
-| Collection    | Content                                                                                                             | Status                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
-| `track`       | PLI — transient device positions                                                                                    | ✅ used                              |
-| `mapitem`     | Persistent map graphics                                                                                             | ✅ used (read + write)               |
-| `chat`        | Chat messages — **real fields are `msg`, `e`, `b`**, not `message`/`authorCallsign`/`time` as the schema doc claims | ✅ used (read + write)               |
-| `file`        | Attached files/photos; `thumb._id` is BSON Binary                                                                   | ✅ used (metadata + thumbnail proxy) |
-| `alert`       | Alerts; cancelled ones have `w == "b-a-o-can"`                                                                      | ✅ used                              |
-| `ai_sessions` | AI chat history — backend-only, **never synced to Ditto**                                                           | ✅ used                              |
+| Collection             | Content                                                                                                             | Status                               |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| `track`                | PLI — transient device positions                                                                                    | ✅ used                              |
+| `mapitem`              | Persistent map graphics                                                                                             | ✅ used (read + write)               |
+| `chat`                 | Chat messages — **real fields are `msg`, `e`, `b`**, not `message`/`authorCallsign`/`time` as the schema doc claims | ✅ used (read + write)               |
+| `file`                 | Attached files/photos; `thumb._id` is BSON Binary                                                                   | ✅ used (metadata + thumbnail proxy) |
+| `alert`                | Alerts; cancelled ones have `w == "b-a-o-can"`                                                                      | ✅ used                              |
+| `ai_sessions`          | AI chat history — backend-only, **never synced to Ditto**                                                           | ✅ used                              |
+| `mission`              | Mission definitions (name/description/goal/status/favorite) — backend-only, **never synced to Ditto**               | ✅ used (read + write)               |
+| `mission_track_sample` | Recorded PLI history per mission, written by the recorder — backend-only, **never synced**                          | ✅ used (replay)                     |
 
 All five synced collections **must** have `changeStreamPreAndPostImages`
 enabled or the Ditto connector refuses to start. Handled by
@@ -111,12 +114,62 @@ Date.now() > doc.o; // doc.o is set by the Ditto ATAK plugin
   red border in NodeStatus.
 - **Never remove stale nodes** — the last known position is the point.
 
+## Missions
+
+The dashboard is always scoped to exactly one mission — the live one, or a past
+one being replayed. A mission is a **command-side construct only**: ATAK
+devices know nothing about it, so `mission` and `mission_track_sample` are
+dashboard-only (no pre/post images, not in the DataBridge).
+
+- **One active mission at a time.** `POST /api/missions` 409s otherwise.
+- **A completed mission is read-only.** Chat, markers, deletes and the AI panel
+  all 409 when no mission is active. Device-originated writes cannot be blocked
+  (the connector writes straight to MongoDB), so "read-only" means the
+  dashboard.
+- **Movement is recorded; everything else is derived.** `chat`/`mapitem`/
+  `alert`/`file` are filtered by the mission's `b` time window; positions come
+  from `mission_track_sample`, appended by `backend/recorder.py` tailing the
+  `track` change stream.
+- **Deleting a mission** removes the mission, its samples and its AI session —
+  never the synced collections, which would tombstone them onto devices.
+- **A simulated mission retires its events when it ends**, and again when one
+  starts, so emulated devices begin empty. `missions.archive_events()` replaces
+  every live `chat`/`mapitem`/`alert`/`file` document with a tombstone written
+  as `COMMAND-ARCHIVE`, keeping `b`. Anything that reads a mission's history
+  (timeline, report, assistant) must use `missions.recorded()`, not
+  `{ "_r": False }`, or archived events vanish from replay. Real missions never
+  archive.
+- **Simulated devices are set up by the backend**, in `backend/device_prep.py`,
+  through each instance's HTTP API: GPS set to the mission's `device_starts`,
+  landscape, ATAK data cleared, locked to ATAK, map locked on the device and
+  zoomed in. When the mission ends each device is parked (`device_prep.park`):
+  any emergency switched off, ATAK unlocked and closed. `GET /api/genymotion/device`
+  reports `PREPARING` until it finishes. See
+  `docs/adr/0002-simulated-device-setup.md`.
+- **One operator at a time on the deployment** (`SINGLE_SESSION=true`): a
+  running mission belongs to the browser that started it and everyone else gets
+  a wait screen (`components/DemoGate`), unless they join with the mission's
+  resume code (`POST /api/missions/resume`, "Share access" in the navbar). Off
+  in development. See `docs/adr/0003-one-operator-at-a-time.md`.
+- **Markers placed on an ATAK device sync only with the plugin's Auto Sync on**
+  (Tools > Ditto > play). It is on in the saved device images. With it off, a
+  marker stays local until it is sent to the "Ditto" contact.
+- Frontend: the gate is `components/MissionWizard`; live panels read their scope
+  from `useMission()` (`lib/hooks/useMission.js`) and pass `?mission_id=`. The
+  replay player is `/missions/[id]` (`components/MissionReplay`).
+
 ## Backend Conventions
 
 - Routes in `backend/routers/`, registered with `app.include_router(..., prefix="/api")`.
 - Use the existing `MongoDBConnector` singleton: `from db.mdb import db as _db`.
   Don't instantiate it again.
-- Always filter `{ "_r": False }`.
+- Always filter `{ "_r": False }` — except when reading a mission's history,
+  which uses `missions.recorded()` (see Missions).
+- **A route handler that only does blocking work is a plain `def`**, not
+  `async def`. pymongo and boto3 are synchronous; inside an `async def` they
+  hold the event loop and every other request queues behind them. FastAPI runs
+  a plain `def` on its thread pool. A handler that must be `async` wraps its
+  blocking calls in `asyncio.to_thread` (see `routers/genymotion.py`).
 - Serialise `ObjectId` → `str(doc["_id"])` before returning JSON.
 - **Import optional deps lazily** inside the function that needs them
   (`boto3`, `anthropic`, `qrcode`, `httpx`). The same image runs in environments
@@ -153,7 +206,8 @@ make verify       # smoke test incl. MongoDB -> Ditto round-trip
 make rebuild      # rebuild images + restart after a code change
 make soft-reset   # rebuild Ditto + app only (keeps Ops Manager)
 make pair         # print ATAK pairing values
-make lint         # ruff, as CI runs it
+make lint         # ruff check + format check, as CI runs them
+make format       # rewrite the backend in ruff's format
 ```
 
 Key gotchas when editing infra:
@@ -181,13 +235,41 @@ APKs, and the ATAK CIV SDK checkout. **Never** move anything from there into
 
 ## Open Items
 
-- **ATAK ↔ self-hosted Big Peer pairing is unverified on hardware.** The QR
-  payload format the plugin expects hasn't been confirmed; typed entry is the
-  reliable path. See `docs/RUN_LOCAL.md#pairing-an-atak-device`.
+- **ATAK ↔ self-hosted Big Peer pairing is verified on hardware.** The QR must
+  encode a PDL (Peer Ditto License) — `urlsafe_base64(zlib(json))` with the
+  plugin's `TakDittoLicenseV2` fields — which `backend/routers/ditto.py`
+  generates. Pairing targets the Big Peer ingress on the non-privileged `:8000`,
+  because some macOS/Docker setups reset inbound LAN connections to `:80`/`:443`.
+  See `docs/RUN_LOCAL.md#pairing-an-atak-device`.
+- **Missions are verified with emulated devices, not with a physical one.** The
+  wizard → live → complete → replay walkthrough, the recorder, and replay with
+  moving units were run repeatedly on the development run against the two
+  Genymotion devices (2026-12). A real phone on the self-hosted stack has not
+  been through it. See `docs/troubleshooting.md#missions`.
 - **Attachments are ephemeral locally** (Big Peer in-memory backend) — photo
   thumbnails are lost when the API pod restarts.
-- **`/simulate` + `routers/genymotion.py` are paused work** (Genymotion PaaS
-  instances parked). Hidden unless `ENABLE_SIMULATE=true`. Don't build on it.
+- **Simulated missions work on the development run; the deployment is
+  untested.** None of the mission work has been deployed to Kanopy. Known to be
+  outstanding there: `GENYMOTION_PAAS_INSTANCE_{ALPHA,BRAVO}` in the Kanopy
+  secret, and confirming the deployment's outbound address is on the device
+  instances' security group — the backend must reach each device on 443. See
+  `docs/INTERNAL_DEPLOY_MAINTENANCE.md` (step 3 and Known limitations).
+- **The simulated devices** are ALPHA (`i-06e01625d532c2807`) and BRAVO
+  (`i-0e9cd2a3e5f1d8645`), `us-east-1`, on the Android 16 AMI; the Android 15
+  grant was deleted by its issuer. Their set-up state is saved as images named
+  `tak-situational-demo-{alpha,bravo}-atak-<date>` — retake them after changing
+  anything on a device by hand. The backend powers the instances only when
+  `GENYMOTION_PAAS_INSTANCE_<LABEL>` is set, through the default AWS credential
+  chain: an AWS profile on the development run, the dedicated
+  `ist-genymotion-staging-irsa` role on Kanopy.
+- **The device-screen token doubles as the device API password.** Every
+  dashboard viewer receives it, and that API can run shell commands on the
+  emulator. Only the instances' security group limits who can use it.
+- **Report download has not been re-checked end to end** since the report
+  fixes of 2026-12. The development run has no report storage configured, so
+  only PDF generation was exercised.
+- **No automated tests.** Changes are checked by lint, the image builds, and by
+  hand.
 - `FilePanel`, `AlertPanel`, `TelemetryPanel` JSX components are not rendered by
   any page — only their hooks are reused (`useFilePanel` by `ChatPanel`).
 - Queryable Encryption: talk-track only, demonstrated live in Compass/Atlas UI.

@@ -22,6 +22,9 @@ dependencies = [
     # Big Peer, where the payload depends on the machine's current LAN IP and so
     # cannot be pre-baked.
     "qrcode[pil]>=8.0",
+    # Mission reports. Imported lazily, so a deployment with no object store
+    # configured never loads it.
+    "fpdf2>=2.8.0",
 ]
 
 [build-system]

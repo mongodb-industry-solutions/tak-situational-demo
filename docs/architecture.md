@@ -30,7 +30,8 @@ Ditto Big Peer  (ns: ditto — store · subscription · api, Kafka transaction l
    │      change streams w/ pre+post images, CRDT conflict resolution
    ▼
 MongoDB Enterprise Advanced  (ns: mongodb — single-member RS, SCRAM)
-   │      db tak_demo: track · mapitem · chat · file · alert  (+ ai_sessions)
+   │      db tak_demo: track · mapitem · chat · file · alert
+   │                  (+ ai_sessions · mission · mission_track_sample)
    │  (3) pymongo
    ▼
 FastAPI backend  (ns: tak, internal-only Service)
@@ -46,14 +47,16 @@ device through the Big Peer and the mesh (1).
 
 ### Which way is each collection driven?
 
-| Collection    | Primary writer            | Dashboard does                               |
-| ------------- | ------------------------- | -------------------------------------------- |
-| `track`       | devices (PLI, high churn) | read only                                    |
-| `mapitem`     | both                      | read · place marker · tombstone              |
-| `chat`        | both                      | read · send message                          |
-| `file`        | devices                   | read metadata · proxy thumbnails · tombstone |
-| `alert`       | devices                   | read                                         |
-| `ai_sessions` | backend                   | read/write — **never synced to Ditto**       |
+| Collection             | Primary writer            | Dashboard does                               |
+| ---------------------- | ------------------------- | -------------------------------------------- |
+| `track`                | devices (PLI, high churn) | read only                                    |
+| `mapitem`              | both                      | read · place marker · tombstone              |
+| `chat`                 | both                      | read · send message                          |
+| `file`                 | devices                   | read metadata · proxy thumbnails · tombstone |
+| `alert`                | devices                   | read                                         |
+| `ai_sessions`          | backend                   | read/write — **never synced to Ditto**       |
+| `mission`              | backend                   | read/write — **never synced to Ditto**       |
+| `mission_track_sample` | backend (recorder)        | written by the recorder · read for replay    |
 
 ## Components
 
@@ -132,6 +135,40 @@ the node panel. Stale nodes are **never removed**: a last known position is
 operationally valuable, and silently dropping a unit from the map would be worse
 than showing it as old.
 
+### Missions are a command-side recording, not a Ditto concept
+
+ATAK has no notion of a mission, so missions never cross the mesh. `mission`
+and `mission_track_sample` are dashboard-only collections — no pre/post images,
+and deliberately absent from the `BigPeerDataBridge`. Adding them to the
+connector would push documents to devices that cannot interpret them.
+
+A mission is a **time window**, and almost everything it "contains" is derived
+rather than copied: `chat`, `mapitem`, `alert` and `file` are append-only and
+carry a `b` epoch-millis timestamp, so a mission's slice is a range query over
+the live collections. Copying them would duplicate the edge data and make a
+mission delete look like a real delete to the devices.
+
+A simulated mission adds one step. Its emulated devices must start the next
+mission empty, so when it ends its events are retired from the mesh: each
+document is replaced by a tombstone that keeps its `b` and is marked as written
+by `COMMAND-ARCHIVE`. The mission's slice is then "everything in the window
+except what an operator deleted" — `missions.recorded()` — rather than
+"everything live". Real missions never do this. See
+[ADR 0002](adr/0002-simulated-device-setup.md).
+
+Movement is the exception. `track` keeps only the latest position per device
+and is overwritten in place, so its history does not exist to query. The
+recorder (`backend/recorder.py`) closes that gap by tailing the `track`
+**change stream** and appending every update to `mission_track_sample` — the
+same change-stream mechanism, with the same pre/post images, that the Ditto
+connector already depends on. No new infrastructure, and no extra load on the
+devices.
+
+Lifecycle rules live in `backend/routers/missions.py`: at most one active
+mission; a completed mission is read-only (the write endpoints return 409); a
+past mission cannot be opened while one is running; and deleting a mission
+removes its samples and AI session but leaves the synced collections alone.
+
 ### One image, runtime configuration, no `NEXT_PUBLIC_*`
 
 Every frontend value is read at **request time** in a Route Handler, so the same
@@ -189,16 +226,17 @@ to `null`.
 
 ## Known gaps
 
-| Gap                                   | Detail                                                                                                                                                                                                                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Device pairing unverified**         | The Big Peer, App and connector work, and the dashboard emits the identity values, but the QR payload format the ATAK plugin expects has not been confirmed on hardware. Typed entry is the reliable path. See [`RUN_LOCAL.md`](RUN_LOCAL.md#pairing-an-atak-device). |
-| **Attachments are ephemeral**         | The Big Peer defaults to an in-memory attachment backend; thumbnails are lost on API pod restart. Durable storage requires S3/Azure, i.e. EKS/AKS. Metadata persists regardless.                                                                                      |
-| **Nested-object fidelity**            | `native` + strict-mode-off is the documented recommendation, but `file.thumb` round-tripping through the connector has not been exercised end to end (it needs a real device photo). If it misbehaves, try `dqlStrictMode: true` or `mode: ejson` on `file` alone.    |
-| **Ditto Operator is Private Preview** | CRD fields may change between releases; manifests are version-pinned and carry `kubectl explain` hints.                                                                                                                                                               |
-| **Single-member replica set**         | Enough for change streams and the demo. Not a resilience story.                                                                                                                                                                                                       |
-| **Playground auth**                   | `OnlinePlayground` grants any device holding the shared token full read/write. Fine for a demo; production wants `OnlineWithAuthentication` with a token webhook.                                                                                                     |
-| **Queryable Encryption**              | Part of the talk track, demonstrated live in Compass/Atlas UI. No code in this repo.                                                                                                                                                                                  |
-| **Simulate view paused**              | `/simulate` + `routers/genymotion.py` depend on Genymotion PaaS instances that are parked. Hidden behind `ENABLE_SIMULATE`.                                                                                                                                           |
+| Gap                                          | Detail                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Device pairing is verified**               | Confirmed on hardware (ATAK CIV 5.6 + the Ditto Edge Sync plugin): the QR is a real PDL, the device pairs, its PLI reaches MongoDB and it appears on the map. See [`RUN_LOCAL.md`](RUN_LOCAL.md#pairing-an-atak-device).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **Missions unverified on a physical device** | The full flow — wizard → live → complete → replay, including the recorder and replay with moving units — has been run on the development run against emulated devices. A real phone on the self-hosted stack has not been through it. Movement replay depends on `mission_track_sample`, which only a reporting device feeds — see [`troubleshooting.md`](troubleshooting.md#replay-shows-chat-and-markers-but-the-units-never-move).                                                                                                                                                                                                                                                                                                                                                |
+| **Attachments are ephemeral**                | The Big Peer defaults to an in-memory attachment backend; thumbnails are lost on API pod restart. Durable storage requires S3/Azure, i.e. EKS/AKS. Metadata persists regardless.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| **Nested-object fidelity**                   | `native` + strict-mode-off is the documented recommendation, but `file.thumb` round-tripping through the connector has not been exercised end to end (it needs a real device photo). If it misbehaves, try `dqlStrictMode: true` or `mode: ejson` on `file` alone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| **Ditto Operator is Private Preview**        | CRD fields may change between releases; manifests are version-pinned and carry `kubectl explain` hints.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| **Single-member replica set**                | Enough for change streams and the demo. Not a resilience story.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| **Playground auth**                          | `OnlinePlayground` grants any device holding the shared token full read/write. Fine for a demo; production wants `OnlineWithAuthentication` with a token webhook.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Queryable Encryption**                     | Part of the talk track, demonstrated live in Compass/Atlas UI. No code in this repo.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **Simulated missions**                       | A mission started with simulated actors splits the main view to stream Genymotion PaaS EC2 instances. The backend powers one on and off when its instance id is configured, and reports `ONLINE` only once the signalling endpoint answers. On Kanopy that runs through the shared `ist-genymotion-staging-irsa` role. Offered only where devices are configured. ALPHA and BRAVO are both provisioned in `us-east-1`. When the mission starts the backend sets each device up through its HTTP API — placed at the command center, landscape, cleared, locked to ATAK — and when it ends the mission's events are retired from the mesh so the next one starts empty ([ADR 0002](adr/0002-simulated-device-setup.md)). Verified on the development run only; not yet run on Kanopy. |
 
 ## Repo layout
 

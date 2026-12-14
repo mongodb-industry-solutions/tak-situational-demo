@@ -14,6 +14,42 @@ make status     # pods/services across tak, ditto, mongodb
 
 ## Setup
 
+### `kubectl` uses the wrong cluster, or "cannot reach a cluster"
+
+**Symptom.** `make verify` fails on its very first check with _"kubectl cannot
+reach a cluster"_ even though `make setup` just finished. Or a `make setup` run
+prints something like:
+
+```
+Error from server (Forbidden): deployments.apps "ollama" is forbidden:
+User you@example.com cannot get resource "deployments" in ... namespace "tak"
+```
+
+An **email address** is the giveaway: the kind cluster authenticates with a
+client certificate and has no idea who you are. That error means kubectl was
+talking to a _different_ cluster.
+
+**Cause.** kubectl is pointed at an ambient kubeconfig (a corporate cluster)
+rather than this stack's own. The local stack deliberately uses a dedicated
+kubeconfig so that cannot happen — but if that file is missing or stale (the
+cluster predates the dedicated config, or the file was deleted), the scripts
+fall back to whatever `KUBECONFIG` resolves to, and a corporate kubeconfig
+refresh can switch the context mid-run.
+
+**Fix.**
+
+```bash
+kind export kubeconfig --name tak-situational-demo \
+  --kubeconfig ~/.kube/tak-situational-demo-config
+export KUBECONFIG=~/.kube/tak-situational-demo-config   # this shell only
+make verify
+```
+
+`make setup` now does that export on every run (including when the cluster
+already exists), `make kubeconfig` prints the export line, and `make verify`
+fails with this same guidance instead of a vague message. Override the path with
+`KIND_KUBECONFIG` if you keep your kubeconfigs elsewhere.
+
 ### `setup.sh` hangs at "waiting for Ops Manager"
 
 The longest step by design (10–15 min). If it stalls past ~15 minutes:
@@ -143,6 +179,45 @@ Work outwards from the device:
    kubectl -n ditto get bigpeerdatabridge tak-mongo-connector
    kubectl -n ditto logs -l ditto.live/app=tak-situational
    ```
+
+### A marker placed on a device never reaches the dashboard
+
+The device's position and chat arrive, and markers placed from the dashboard
+show on the device, but a marker dropped on the device goes nowhere.
+
+The plugin's **Auto Sync** is off. With it off the plugin publishes positions
+and chat as they happen, but a marker only when it is sent to the **Ditto**
+contact — and ATAK's "Broadcast" does not reach the plugin at all. Turn it on:
+Tools → **Ditto**, then the play button in the panel's header. Markers placed
+after that sync without a send.
+
+### A device scans the QR but shows "Ditto not activated" (never syncs)
+
+The plugin read the identity but could not authenticate against the Big Peer.
+Its own log is explicit:
+
+```bash
+adb logcat -d | grep -E 'Ditto|TakDittoLicense|IdentityParser' | tail -30
+```
+
+- `identity=OnlinePlayground { app_id: …, base_url: http://ditto.<ip>.nip.io:8000, provider: "__playgroundProvider" }` → the QR was parsed correctly.
+- `get_challenge: … Connection reset by peer` → the host will not accept **inbound LAN connections on that port**.
+
+Docker Desktop on macOS resets inbound LAN connections to _privileged_ published
+ports (`:80`/`:443`) on some machines — even though `lsof` shows `*:80 (LISTEN)`,
+and even with the macOS firewall and Cloudflare WARP ruled out. Non-privileged
+ports (`:8080`, `:8000`, `:27017`) are unaffected. Confirm from the phone:
+
+```bash
+# works (Docker NodePort on a non-privileged port)
+adb shell 'printf "GET / HTTP/1.0\r\nHost: x\r\n\r\n" | toybox nc -w 5 <LAN-IP> 8080' | head -1
+# resets (Docker privileged port)
+adb shell 'printf "GET / HTTP/1.0\r\nHost: x\r\n\r\n" | toybox nc -w 5 <LAN-IP> 80'   | head -1
+```
+
+That is why pairing targets `:8000` — the non-privileged alias of the ingress
+(`infra/k8s/kind-cluster.yaml`). If `make pair` still prints a bare `:80` URL,
+the cluster predates that mapping: `make reset && make setup`.
 
 ### Connector won't start: "must be configured with changeStreamPreAndPostImages enabled"
 
@@ -305,9 +380,12 @@ curl -s http://localhost/api/systemai/status
 
 - `{"enabled": false, ...}` → neither `OLLAMA_BASE_URL` nor `LLM_API_KEY` is set
   (e.g. you ran with `OLLAMA_SKIP=1`).
-- `{"enabled": true, "ready": false}` → the model is still downloading:
+- `{"enabled": true, "ready": false}` → the configured model isn't in Ollama.
+  `setup.sh` pulls it synchronously, so this usually means the pull failed (the
+  `ollama — timed out` case below) or you're pointing at a model that was never
+  pulled:
   ```bash
-  tail -f /tmp/tak-ollama-pull.log
+  bash scripts/pull-models.sh
   kubectl -n tak exec deploy/ollama -- ollama list
   ```
 
@@ -325,6 +403,23 @@ make setup
 nothing else needs editing. Note smaller models are noticeably worse at tool calling, which
 this agent depends on entirely.
 
+### `setup.sh` reports `ollama — timed out`
+
+The readiness wait is generous (900 s; override with `OLLAMA_READY_TIMEOUT`), but
+a cold first run also pulls the multi-gigabyte `ollama/ollama` image, which on a
+slow connection can outlast even that. The spinner shows the live pod state
+(`ContainerCreating`, `PodInitializing`, …). Setup carries on regardless, but
+the synchronous model pull at the end needs the pod ready — if it is still
+starting, that pull is skipped with a warning. Check where it actually is:
+
+```bash
+kubectl -n tak get pods -l app=ollama
+kubectl -n tak describe deploy/ollama
+```
+
+Once the image is cached, a re-run of `make setup` brings it up in seconds and
+pulls the model.
+
 ### Ollama pod `CrashLoopBackOff` / OOM
 
 Not enough memory. Raise Docker Desktop's allocation, or skip the AI panel:
@@ -332,6 +427,75 @@ Not enough memory. Raise Docker Desktop's allocation, or skip the AI panel:
 ```bash
 OLLAMA_SKIP=1 make setup
 ```
+
+---
+
+## Missions
+
+The dashboard is mission-scoped: it always shows exactly one mission — the live
+one, or a past one being replayed. Most surprises here are that rule working as
+intended. For the walkthrough see
+[`RUN_LOCAL.md`](RUN_LOCAL.md#running-a-mission).
+
+### The dashboard shows a mission wizard and no data
+
+Expected. With no mission running there is nothing to scope the panels to, so the
+wizard is the entry point. Start a mission, or load a past one.
+
+### "No active mission" when sending chat or placing a marker
+
+Expected, and the same reason: writes are only accepted while a mission is
+running. A **completed** mission is read-only by design — that is the point of
+completing one. Start a new mission to write again.
+
+### "A mission is already active" when starting one
+
+Only one mission can be active at a time. That is enforced in the database (a
+partial unique index on `mission.active_slot`, set while a mission is being
+started or is running), not just by an API check, so two simultaneous starts
+cannot both win. Complete the running one first.
+
+### A past mission can't be opened
+
+Loading a past mission is disabled while one is active, so the dashboard never
+has to show two things at once. Complete the live mission, then open the past
+one.
+
+### Replay shows chat and markers, but the units never move
+
+The units come from `mission_track_sample`, written by the recorder tailing the
+**`track` change stream** — so it only holds data if a device was paired _and
+reporting during_ the mission. Chat, markers, alerts and photos are derived from
+the mission's time window over the live collections, which is why they replay
+with no device at all.
+
+Check whether the mission ever recorded any actors:
+
+```bash
+curl -s http://localhost/api/missions | head -c 400
+curl -s "http://localhost/api/missions/<id>/timeline" | head -c 400
+```
+
+An empty `actors` array means no device ever checked in — which is a pairing
+problem, not a missions one. See
+[`RUN_LOCAL.md`](RUN_LOCAL.md#pairing-an-atak-device).
+
+### The recorder recorded nothing, or has a gap
+
+The recorder is best-effort by design: a backend restart mid-mission, or a
+dropped change stream, leaves a gap in that device's track. Live positions are
+unaffected — only the replay is. The backend logs say which:
+
+```bash
+make logs          # look for "mission-recorder"
+```
+
+### Deleting a mission didn't remove its chat or markers
+
+Correct, and deliberate. A mission delete removes the mission, its recorded
+samples and its AI conversation. The synced collections (`chat`, `mapitem`,
+`alert`, `file`) are left alone: they are shared edge data, and tombstoning them
+would propagate real deletions out to every device through the connector.
 
 ---
 

@@ -49,6 +49,25 @@ die()  { err "$*"; exit 1; }
 hl()   { printf '%s%s%s' "$C_BOLD$C_CYAN" "$*" "$C_RESET"; }
 
 # ---------------------------------------------------------------------------
+# The local stack's dedicated kubeconfig
+# ---------------------------------------------------------------------------
+# Path to the kubeconfig used for THIS cluster (override with KIND_KUBECONFIG).
+#
+# The local demo must never share a kubeconfig with anything else. An ambient
+# KUBECONFIG — a corporate cluster, say — can otherwise be selected part-way
+# through a run and silently redirect kubectl. That is not hypothetical: it is
+# how a `kubectl exec` in the middle of setup ends up answering as a corporate
+# SSO identity ("User alice@example.com cannot get resource deployments"), and
+# how `make verify` afterwards reports "cannot reach a cluster" while the stack
+# is perfectly healthy.
+#
+# Every script here exports this path, and the makefile defaults to it. Keep the
+# two in step.
+kind_kubeconfig() {
+  printf '%s' "${KIND_KUBECONFIG:-$HOME/.kube/${KIND_CLUSTER:-tak-situational-demo}-config}"
+}
+
+# ---------------------------------------------------------------------------
 # spin_wait — poll a condition with an animated spinner
 # ---------------------------------------------------------------------------
 # Usage:

@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
+import { BACKEND_URL, backendUrl } from "@/lib/apiProxy";
 
-const BACKEND_URL = process.env.BACKEND_URL || "http://localhost:8000";
-
-export async function GET() {
+export async function GET(request) {
   try {
-    const res = await fetch(`${BACKEND_URL}/api/mapitems`, { cache: "no-store" });
+    const res = await fetch(backendUrl("/api/mapitems", request), { cache: "no-store" });
     if (!res.ok) {
       return NextResponse.json({ error: "Failed to fetch map items" }, { status: res.status });
     }
@@ -25,7 +24,11 @@ export async function POST(request) {
       body: JSON.stringify(body),
     });
     if (!res.ok) {
-      return NextResponse.json({ error: "Failed to place marker" }, { status: res.status });
+      const err = await res.json().catch(() => ({}));
+      return NextResponse.json(
+        { error: "Failed to place marker", detail: err?.detail ?? null },
+        { status: res.status }
+      );
     }
     const data = await res.json();
     return NextResponse.json(data, { status: 201 });

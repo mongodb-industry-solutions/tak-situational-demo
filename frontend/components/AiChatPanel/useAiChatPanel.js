@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useMissionScopeId } from "@/lib/hooks/useMission";
 
 // How often to re-check while the model is downloading or the backend is
 // unreachable. Both are transient on a freshly started stack.
@@ -9,12 +10,19 @@ const UNREACHABLE_RETRY_MS = 10000;
 
 // `callsigns` (optional) scopes the agent's data tools to those units, the
 // same way filterByCallsign scopes the map, node list and chat. Omit it on the
-// command center to let the AI see everything.
-export function useAiChatPanel(callsigns = null) {
+// command center to let the AI see everything in the mission.
+//
+// The conversation itself belongs to the mission: the backend stores it under
+// the mission's own session id, and this hook clears the transcript when the
+// mission changes so one operation's history never bleeds into the next.
+export function useAiChatPanel(callsigns = null, { missionId: missionIdOverride = null, onMoment = null } = {}) {
+  const scopeId = useMissionScopeId();
+  // The replay view names its mission, because there is no active one. Everywhere
+  // else the panel follows whatever mission is live.
+  const missionId = missionIdOverride ?? scopeId;
   const [messages, setMessages] = useState([]);
   const [thinking, setThinking] = useState(false);
   const [draft, setDraft] = useState("");
-  const [sessionId, setSessionId] = useState(null);
   // null = still checking. The panel renders nothing until we know, so it
   // doesn't flash in on deployments that have no LLM configured at all.
   const [status, setStatus] = useState(null);
@@ -27,17 +35,10 @@ export function useAiChatPanel(callsigns = null) {
     [callsigns]
   );
 
-  // Separate conversation per scope. Sharing one session would replay history
-  // from the unscoped command center (other units) into the scoped view.
+  const conversationKey = `${missionId ?? "none"}|${scopeKey}`;
   useEffect(() => {
-    const storageKey = scopeKey ? `leafyai_session_id:${scopeKey}` : "leafyai_session_id";
-    let id = localStorage.getItem(storageKey);
-    if (!id) {
-      id = crypto.randomUUID();
-      localStorage.setItem(storageKey, id);
-    }
-    setSessionId(id);
-  }, [scopeKey]);
+    setMessages([]);
+  }, [conversationKey]);
 
   // Is there an LLM backend, and is it ready? Keep checking while the answer is
   // transient:
@@ -90,7 +91,7 @@ export function useAiChatPanel(callsigns = null) {
 
   const sendMessage = useCallback(async () => {
     const msg = draft.trim();
-    if (!msg || thinking || !sessionId || !canSend) return;
+    if (!msg || thinking || !canSend) return;
 
     setDraft("");
     setMessages((prev) => [
@@ -105,21 +106,23 @@ export function useAiChatPanel(callsigns = null) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           msg,
-          session_id: sessionId,
           ...(scopeKey ? { callsigns: scopeKey.split(",") } : {}),
+          ...(missionIdOverride ? { mission_id: missionIdOverride } : {}),
         }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        // Surface the backend's reason (e.g. "model is still downloading")
-        // rather than a generic failure — on a fresh local cluster that message
-        // is the difference between "broken" and "wait two minutes".
+        // Surface the backend's reason (e.g. "model is still downloading", or
+        // "no active mission") rather than a generic failure.
         throw new Error(data?.detail || data?.error || `Request failed (${res.status})`);
       }
       setMessages((prev) => [
         ...prev,
         { id: `a-${Date.now()}`, role: "ai", text: data.reply, ts: Date.now() },
       ]);
+      // A replay question that names a moment seeks the player there. The live
+      // view passes no handler, so this is a no-op for it.
+      if (data.moment?.t != null) onMoment?.(data.moment);
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -133,7 +136,7 @@ export function useAiChatPanel(callsigns = null) {
     } finally {
       setThinking(false);
     }
-  }, [draft, thinking, sessionId, canSend, scopeKey]);
+  }, [draft, thinking, canSend, scopeKey, missionIdOverride, onMoment]);
 
   return { messages, thinking, draft, setDraft, sendMessage, bottomRef, status, canSend };
 }

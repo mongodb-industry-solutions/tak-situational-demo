@@ -32,8 +32,8 @@ are never baked into the client bundle.
 | Variable          | Default                 | Purpose                                                                                                |
 | ----------------- | ----------------------- | ------------------------------------------------------------------------------------------------------ |
 | `BACKEND_URL`     | `http://localhost:8000` | FastAPI base URL for the `/api/*` proxy routes                                                         |
-| `CARTO_API_KEY`   | _(unset)_               | CARTO dark basemap. Falls back to OpenStreetMap tiles when unset.                                      |
-| `ENABLE_SIMULATE` | `false`                 | Shows the paused Genymotion "Simulate" view. Read by the **backend** and surfaced via `/api/features`. |
+| `CARTO_API_KEY`   | _(unset)_               | CARTO dark basemap. When unset, falls back to OpenStreetMap tiles styled dark to match the dashboard.  |
+| `ENABLE_SIMULATE` | `true`                  | Offers simulated devices in the mission wizard, where any are configured. Read by the **backend** and surfaced via `/api/features`. |
 
 `cp .env.example .env.local` if you want to set `CARTO_API_KEY` locally.
 
@@ -59,13 +59,20 @@ are never baked into the client bundle.
 
 ```
 app/
-  page.js              /          command center (node status | map + AI | comms)
-  simulate/page.js     /simulate  paused Genymotion view, gated on ENABLE_SIMULATE
-  api/                            proxy Route Handlers -> BACKEND_URL
+  page.js              /               command center (node status | map + AI | comms)
+  missions/page.js     /missions       past missions
+  missions/[id]/       /missions/<id>  replay of a completed mission
+  simulate/page.js     /simulate       redirects to / — simulation is a mission mode now
+  api/                                 proxy Route Handlers -> BACKEND_URL
 components/
   Map/ NodeStatus/ ChatPanel/ AiChatPanel/ NavBar/ JoinMeshModal/ infoWizard/
   FilePanel/ AlertPanel/ TelemetryPanel/      (hooks reused by the panels above)
-  GenymotionEmulator/ GpsControl/             (Simulate view only)
+  MissionWizard/ MissionList/ MissionReplay/  (start, list and replay missions)
+  GenymotionEmulator/ GpsControl/ SimulatedDevices/   (simulated missions)
+  DemoGate/            wait screen while someone else runs the demo
+  ConfirmDialog/       confirmation before a one-way action
 lib/
-  hooks/usePolling.js  hooks/useFeatures.js  filterByCallsign.js  const/talkTrack.js
+  hooks/usePolling.js  hooks/useFeatures.js  hooks/useMission.js
+  hooks/useCommandLocation.js  hooks/useBuildGuard.js
+  filterByCallsign.js  deviceStart.js  session.js  const/talkTrack.js
 ```

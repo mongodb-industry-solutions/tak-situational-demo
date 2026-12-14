@@ -58,7 +58,13 @@ spec:
                 // Collections synced bidirectionally with Ditto by the connector.
                 const synced = ["track", "mapitem", "chat", "file", "alert"];
                 // Dashboard-only, never synced to Ditto.
-                const localOnly = ["ai_sessions"];
+                //   ai_sessions          — LEAFY-AI chat history
+                //   mission              — mission definitions (name/goal/status/…)
+                //   mission_track_sample — recorded PLI history for a mission
+                // Missions are a command-side concept: ATAK devices have no idea
+                // what a mission is, so none of this crosses the mesh. That is why
+                // they are NOT in the BigPeerDataBridge and get no pre/post images.
+                const localOnly = ["ai_sessions", "mission", "mission_track_sample"];
 
                 const existing = new Set(target.getCollectionNames());
 
@@ -78,6 +84,22 @@ spec:
                     print(`created ${dbName}.${name}`);
                   }
                 }
+
+                // Mission indexes. createIndex is idempotent, so this is safe to
+                // re-run. The samples index is what makes replay queries (all
+                // samples for one mission, ordered by time) cheap.
+                target.mission_track_sample.createIndex({ missionId: 1, b: 1 });
+                // At most one mission being started or running, enforced by the
+                // database rather than by a check-then-insert in the API — two
+                // concurrent requests could both pass that check. Keyed on a
+                // field that is present in both states, since pending and active
+                // are different status values.
+                target.mission.createIndex(
+                  { active_slot: 1 },
+                  { unique: true, partialFilterExpression: { active_slot: true } }
+                );
+                target.mission.createIndex({ favorite: -1, started_at_ms: -1 });
+                print("mission indexes ensured");
 
                 // Fail loudly if any synced collection is missing the flag — the
                 // Ditto connector would otherwise fail at startup with a much

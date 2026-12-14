@@ -7,8 +7,9 @@
 #   ingress -> frontend -> backend -> MongoDB EA -> Ditto Big Peer
 #           -> MongoDB Connector -> (round-trip: Mongo write visible in Ditto)
 #
-# Exits non-zero if a REQUIRED check fails. Checks that depend on optional
-# pieces (Ollama model, ATAK devices, attachments) are reported as WARN.
+# Exits non-zero if a REQUIRED check fails. The AI panel is required unless
+# OLLAMA_SKIP=1 (setup.sh pulls the model synchronously); checks that depend on
+# truly optional pieces (ATAK devices, attachments) are reported as WARN.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,6 +22,10 @@ if [ -f .env ]; then
   set -a; . ./.env; set +a
 fi
 
+# Use the local stack's dedicated kubeconfig (isolated from any ambient KUBECONFIG).
+export KUBECONFIG="$(kind_kubeconfig)"
+
+CLUSTER="${KIND_CLUSTER:-tak-situational-demo}"
 NS_DB="mongodb"; NS_DITTO="ditto"; NS_APP="tak"
 # Fixed on purpose: the MongoDBUser roles, post-init Job, Ditto data bridge and
 # backend values all hard-code it. Do NOT read DATABASE_NAME here — it is the
@@ -38,7 +43,15 @@ step "cluster + workloads"
 if kubectl cluster-info >/dev/null 2>&1; then
   ok "kubectl can reach the cluster ($(kubectl config current-context))"
 else
-  die "kubectl cannot reach a cluster — is the kind cluster running? (make status)"
+  # Almost always a kubeconfig problem rather than a dead cluster, so say so
+  # instead of leaving a vague "cannot reach a cluster" to puzzle over.
+  die "kubectl cannot reach the kind cluster '$CLUSTER' via $(kind_kubeconfig).
+
+       The stack uses its own kubeconfig so an ambient one cannot hijack it.
+       If that file is missing or stale, recreate it with:
+         kind export kubeconfig --name $CLUSTER --kubeconfig $(kind_kubeconfig)
+
+       If the cluster really is down: make setup (or make status)."
 fi
 
 for ns in "$NS_DB" "$NS_DITTO" "$NS_APP"; do
@@ -155,6 +168,52 @@ c="$(code http://backend.localtest.me/docs)"
 if [ "$c" = "200" ]; then ok "Swagger http://backend.localtest.me/docs -> 200"; else warn "Swagger -> $c (dev tooling only)"; fi
 
 # ===========================================================================
+step "missions"
+# The dashboard is mission-scoped and a completed mission is read-only, so the
+# write endpoints are gated on there being an active mission. Probe the gate
+# with an empty chat body, which would otherwise fail for a *different* reason
+# (400), so the check leaves no data behind.
+post_code() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X POST -H 'Content-Type: application/json' -d "$2" "$1" 2>/dev/null || echo 000; }
+del_code()  { curl -s -o /dev/null -w '%{http_code}' --max-time 10 -X DELETE "$1" 2>/dev/null || echo 000; }
+json_id()   { grep -o '"_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -1 | grep -o '"[^"]*"$' | tr -d '"'; }
+
+ACTIVE_ID="$(curl -s --max-time 10 http://localhost/api/missions/active 2>/dev/null | json_id || true)"
+
+if [ -n "$ACTIVE_ID" ]; then
+  say "a mission is already active ($ACTIVE_ID) — skipping the lifecycle check"
+else
+  c="$(post_code http://localhost/api/chat '{"msg":""}')"
+  if [ "$c" = "409" ]; then ok "writes are refused with no active mission (409)"; else fail "expected 409 with no active mission, got $c"; fi
+
+  NEW_ID="$(curl -s --max-time 10 -X POST -H 'Content-Type: application/json' \
+    -d '{"name":"VERIFY-PROBE","description":"make verify","goal":"prove the mission API"}' \
+    http://localhost/api/missions 2>/dev/null | json_id || true)"
+
+  if [ -n "$NEW_ID" ]; then
+    ok "mission created ($NEW_ID)"
+
+    # Same request, now with a mission running: the gate passes and the empty
+    # body is rejected on its own merits (400), which proves the difference.
+    c="$(post_code http://localhost/api/chat '{"msg":""}')"
+    if [ "$c" = "400" ]; then ok "writes are accepted while a mission is active"; else fail "expected 400 (empty message) with an active mission, got $c"; fi
+
+    c="$(code "http://localhost/api/missions/$NEW_ID/timeline")"
+    if [ "$c" = "200" ]; then ok "mission timeline is served"; else fail "/api/missions/{id}/timeline -> $c"; fi
+
+    c="$(post_code "http://localhost/api/missions/$NEW_ID/complete" '{}')"
+    if [ "$c" = "200" ]; then ok "mission completed"; else fail "completing the mission -> $c"; fi
+
+    c="$(post_code http://localhost/api/chat '{"msg":""}')"
+    if [ "$c" = "409" ]; then ok "a completed mission is read-only (409)"; else fail "expected 409 after completing, got $c"; fi
+
+    c="$(del_code "http://localhost/api/missions/$NEW_ID")"
+    if [ "$c" = "200" ]; then ok "mission deleted"; else fail "deleting the mission -> $c"; fi
+  else
+    fail "could not create a mission — POST /api/missions did not return an id"
+  fi
+fi
+
+# ===========================================================================
 step "Big Peer round-trip (MongoDB -> Ditto)"
 # The real proof the connector works: write straight into MongoDB, then read it
 # back through the Big Peer HTTP API with DQL. Exercises change streams, the
@@ -216,16 +275,24 @@ else
 fi
 
 # ===========================================================================
-step "AI panel (optional)"
+step "AI panel"
 
 if [ "${OLLAMA_SKIP:-0}" = "1" ]; then
   say "OLLAMA_SKIP=1 — the AI panel is intentionally disabled"
 else
   OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:7b}"
+  # setup.sh pulls the model synchronously, so a missing model is a real failure,
+  # not "still downloading". Allow a short grace window in case verify races a
+  # manual `pull-models.sh`, then fail.
+  _deadline=$(( SECONDS + ${VERIFY_OLLAMA_TIMEOUT:-60} ))
+  while ! ollama_model_present "$NS_APP" "$OLLAMA_MODEL"; do
+    [ "$SECONDS" -ge "$_deadline" ] && break
+    sleep 5
+  done
   if ollama_model_present "$NS_APP" "$OLLAMA_MODEL"; then
     ok "$OLLAMA_MODEL present in the Ollama pod"
   else
-    warn "$OLLAMA_MODEL not pulled yet — the AI panel will 503 (tail /tmp/tak-ollama-pull.log)"
+    fail "$OLLAMA_MODEL missing — run: bash scripts/pull-models.sh"
   fi
 fi
 

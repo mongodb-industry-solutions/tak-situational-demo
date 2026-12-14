@@ -107,9 +107,11 @@ model, deployment, external dependencies — rather than every commit.
   stopping the pod.
 - A mission can be started while the previous one's devices are still shutting
   down. The view waits for them and the backend starts them again.
-- The simulated devices' security group admits Kanopy staging's egress pool on
-  port 443, so the deployed backend can probe and drive them. Production's pool
-  is not admitted, and there is no production pipeline.
+- The simulated devices' security group admits the Kanopy staging and prod egress
+  pools on port 443, so a deployed backend can probe and drive them.
+- Production gets its own role, `tak-situational-demo-irsa-prod`, with the same
+  permissions as staging's but trusted by the prod cluster. There is still no
+  production pipeline.
 
 - A new mission starts with no devices. `track` holds only each device's latest
   position, so a device that reported during an earlier mission kept showing up

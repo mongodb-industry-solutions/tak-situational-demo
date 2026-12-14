@@ -197,8 +197,9 @@ Three things outside this repo also have to hold:
   (`sg-0c35b1c364499e0c1`) admits a short list of addresses. Kanopy staging's
   egress pool (35.174.21.138, 35.174.112.8, 35.170.235.251, per the
   [cluster whitelist](https://kanopy.corp.mongodb.com/docs/production/cluster_whitelists/))
-  is on it; a pod egresses through any of the three, so all of them have to be.
-  Production's pool is not, and there is no production pipeline.
+  is on it, as is Kanopy prod's pool (34.199.107.127, 34.203.106.157,
+  35.171.246.35, 35.171.252.13, 52.23.96.117). A pod egresses through any address
+  in its cluster's pool, so the whole pool has to be admitted.
 - **The presenter's browser can reach each device** on 443 and the WebRTC ports
   (51000–51100), and has accepted its certificate. The image serves a
   self-signed one: open `https://<device-host>` once, proceed past the warning,
@@ -219,7 +220,7 @@ s3://industry-solutions-demos/industry/mobile/tak-situational-demo/ditto_identit
 Staging's role (`tak-situational-demo-irsa`, account `275662791714`) has
 `s3:GetObject` on that exact key, granted by the `tak-situational-demo-reports`
 policy. The grant is the one object, not the whole `industry/mobile/` prefix.
-Production still uses `kanopy-prod-cicd-irsa`, which can read it too.
+Production's role (`tak-situational-demo-irsa-prod`) carries the same policy.
 
 > Self-hosted runs don't need this at all — the backend generates the QR
 > in-process from the Big Peer values. The S3 path is only taken when
@@ -363,15 +364,9 @@ Push to `staging`. Drone builds and deploys.
   `ec2:StartInstances` and `ec2:StopInstances` on the two instance ARNs plus
   `ec2:DescribeInstances`. `environment/staging.yaml` points at that role, and
   the chart's service account (`tak-situational-demo-sa`) is the one its trust
-  policy allows.
-- **Production's role does not cover the mission features.**
-  `environment/production.yaml` uses the shared `kanopy-prod-cicd-irsa`, which
-  per [ADR 0001](adr/0001-genymotion-instance-lifecycle.md) has no EC2
-  permissions. Leave the instance ids out of the production secret until it
-  does: with them set a simulated mission fails to start, and without them the
-  devices are treated as always running and have to be started by hand. Reports
-  need `s3:PutObject`, `s3:GetObject` and `s3:DeleteObject` on the reports
-  prefix; until the role has them, downloading a report fails.
+  policy allows. Production has the same arrangement under
+  `tak-situational-demo-irsa-prod`, but there is no production pipeline, so none
+  of it runs there yet.
 - **The simulated devices.** ALPHA (`i-06e01625d532c2807`) and BRAVO
   (`i-0e9cd2a3e5f1d8645`) are in `us-east-1`, account `275662791714`, launched
   from the Android 16 AMI (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace

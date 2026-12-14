@@ -64,9 +64,9 @@ is assumed always-on and the endpoints only manage the browser session.
   instance in the account.
 - `ec2:DescribeInstances` is read-only but account-wide. It is the minimum AWS
   allows for that action.
-- The role covers staging only. Production (`kanopy-prod-cicd-irsa`) needs its
-  own role against the prod OIDC provider before it can do the same, and there
-  is no production pipeline today.
+- Production has its own role, `tak-situational-demo-irsa-prod`, identical in
+  permissions but trusted by the prod cluster's OIDC provider instead. The shared
+  `kanopy-prod-cicd-irsa` is left unchanged. There is still no production pipeline.
 - New instances must carry the `mongodb-owner` and `mongodb-env` tags. An SCP
   (`DenyInvalidOwnerTagOnEC2`, `DenyInvalidEnvTagOnEC2`) denies `ec2:RunInstances`
   without them. ALPHA's original instance predates that rule; its replacement

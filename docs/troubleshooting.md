@@ -451,8 +451,9 @@ completing one. Start a new mission to write again.
 ### "A mission is already active" when starting one
 
 Only one mission can be active at a time. That is enforced in the database (a
-partial unique index on `mission.status`), not just by an API check, so two
-simultaneous starts cannot both win. Complete the running one first.
+partial unique index on `mission.active_slot`, set while a mission is being
+started or is running), not just by an API check, so two simultaneous starts
+cannot both win. Complete the running one first.
 
 ### A past mission can't be opened
 

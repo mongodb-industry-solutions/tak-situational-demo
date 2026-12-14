@@ -186,10 +186,13 @@ def _power_off_if_due() -> None:
     ended = missions.power_off_due(int(_POWER_OFF_GRACE * 1000))
     if not ended:
         return
-    # Cancelling an emergency writes a new alert after the mission's archive.
-    # Retire it too, and retry an archive the completion could not finish,
-    # unless a mission that owns the live data has started.
-    if not missions.active() and (missions.archive_pending() or _park(ended)):
+    # Always park, whatever else happens: it unlocks and closes ATAK, and it is
+    # what reports whether an emergency was cancelled.
+    cancelled = _park(ended)
+    # Retire the events when the completion's archive failed, and again when
+    # parking cancelled an emergency, which writes a new alert. Skip both once a
+    # mission that owns the live data has started.
+    if not missions.active() and (missions.archive_pending() or cancelled):
         try:
             missions.archive_events()
         except Exception:

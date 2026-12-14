@@ -44,8 +44,8 @@ STATUS_PENDING = "pending"
 class MissionAlreadyActive(Exception):
     """A mission was started while another was still active.
 
-    Raised when the partial unique index on `mission.status` rejects the insert,
-    which is the case the check-then-insert in the router cannot see.
+    Raised when the partial unique index on `mission.active_slot` rejects the
+    insert, which is the case the check-then-insert in the router cannot see.
     """
 
 
@@ -137,7 +137,9 @@ def ensure_indexes() -> None:
         "active_slot",
         unique=True,
         partialFilterExpression={"active_slot": True},
-        name="one_active_mission",
+        # Unnamed, so MongoDB calls it active_slot_1 — the same name the postinit
+        # job's index gets. Naming it here would clash with that one and stop the
+        # API from starting.
     )
 
 
@@ -426,7 +428,7 @@ def create(
     device_starts: dict | None = None,
 ) -> dict:
     """Start a new mission. Raises MissionAlreadyActive if one is running."""
-    # The partial unique index on {status: "active"} is what actually enforces one
+    # The partial unique index on `active_slot` is what actually enforces one
     # mission at a time, so the reset waits until the insert has won it. Doing it
     # first let a request that was about to lose the race wipe the winner's data.
     now = _now_ms()
@@ -476,11 +478,18 @@ def create(
         _db.get_collection(MISSION).insert_one(doc)
     except DuplicateKeyError:
         raise MissionAlreadyActive from None
-    reset_tracks()
-    # Normally nothing: the previous mission archived its own events when it
-    # ended. Anything found here was retired while the devices were off.
-    if mode == MODE_SIMULATED and archive_events():
-        doc["resync_devices"] = True
+    try:
+        reset_tracks()
+        # Normally nothing: the previous mission archived its own events when it
+        # ended. Anything found here was retired while the devices were off.
+        if mode == MODE_SIMULATED and archive_events():
+            doc["resync_devices"] = True
+    except Exception:
+        # The reservation is already in. Left there, it holds the single slot
+        # forever: active() ignores a pending mission, so the UI shows nothing
+        # running while every later start is rejected.
+        _db.get_collection(MISSION).delete_one({"_id": doc["_id"]})
+        raise
     # One update, so the recorder never sees the mission before its reset, and
     # never sees it active with resync_devices still false.
     _db.get_collection(MISSION).update_one(

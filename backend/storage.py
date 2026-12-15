@@ -25,6 +25,15 @@ def enabled() -> bool:
     return bool(_BUCKET)
 
 
+def local() -> bool:
+    """Whether the store is the local gateway rather than AWS S3.
+
+    The local gateway is the only backend reached through an explicit endpoint,
+    and the only one whose bucket has to be created on demand.
+    """
+    return bool(_ENDPOINT)
+
+
 def _client():
     """A boto3 S3 client for whichever backend is configured.
 
@@ -81,9 +90,14 @@ def delete(key: str) -> None:
 
 
 def ensure_bucket() -> None:
-    """Create the bucket if it does not exist. Only the local gateway needs this;
-    the deployed bucket is provisioned ahead of time and this call is denied,
-    which is fine — the feature still works."""
+    """Create the bucket if it does not exist.
+
+    Only the local gateway needs this — its bucket is created on demand. The
+    deployed bucket is provisioned ahead of time, and the pod's role cannot
+    inspect it: head_bucket needs s3:ListBucket on the whole bucket, which that
+    role deliberately does not have. Calling it there fails the request rather
+    than being denied quietly, so the caller must skip this on the deployed path.
+    """
     from botocore.exceptions import ClientError
 
     client = _client()

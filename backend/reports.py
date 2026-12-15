@@ -129,7 +129,10 @@ def get_or_create(mission: dict) -> bytes:
     if existing is not None:
         return existing
 
-    storage.ensure_bucket()
+    # The local gateway's bucket is created on demand. The deployed one already
+    # exists, and asking about it needs a permission the pod's role does not have.
+    if storage.local():
+        storage.ensure_bucket()
     data = build(mission)
     storage.put(key, data, "application/pdf")
     _db.get_collection(missions.MISSION).update_one(

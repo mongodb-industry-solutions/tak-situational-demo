@@ -70,14 +70,22 @@ def put(key: str, data: bytes, content_type: str) -> None:
 
 
 def get(key: str) -> bytes | None:
-    """The object's bytes, or None when it has not been stored."""
+    """The object's bytes, or None when it has not been stored.
+
+    A missing key is not always reported as one. With no s3:ListBucket on the
+    bucket, which the deployed role deliberately lacks, S3 answers GetObject for
+    an absent key with AccessDenied rather than NoSuchKey, so the caller cannot
+    tell a missing report from a real denial. The first download of a report is
+    always for a key that does not exist yet, so that denial is treated as
+    missing here and the caller generates the report.
+    """
     from botocore.exceptions import ClientError
 
     try:
         resp = _client().get_object(Bucket=_BUCKET, Key=_key(key))
     except ClientError as exc:
         code = exc.response.get("Error", {}).get("Code", "")
-        if code in ("404", "NoSuchKey", "NotFound"):
+        if code in ("404", "NoSuchKey", "NotFound", "AccessDenied"):
             return None
         raise
     return resp["Body"].read()

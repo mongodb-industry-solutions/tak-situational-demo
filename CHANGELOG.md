@@ -155,10 +155,14 @@ model, deployment, external dependencies — rather than every commit.
   one returned "Extra inputs are not permitted". History is now reduced to those
   two fields before it is sent. `ts_ms` stays in storage.
 - Downloading a mission report failed on the deployed path with `s3:ListBucket`
-  denied on the shared bucket. Generating a report first checked that the bucket
-  existed, and that check needs a permission the pod's role deliberately does not
-  have. The bucket is only created on demand for the local gateway now; the
-  deployed one already exists.
+  denied on the shared bucket. Two calls needed a permission the pod's role
+  deliberately does not have. Generating a report first checked that the bucket
+  existed, so the bucket is now created on demand only for the local gateway.
+  It then fetched the report to see if one was already stored, and S3 answers a
+  `GetObject` for a key that does not exist with `AccessDenied` rather than
+  `NoSuchKey` when the caller cannot list the bucket. The first download is
+  always for a key that does not exist yet, so that denial is now read as "not
+  stored" and the report is generated.
 - Simulated missions failed on production. `ist-genymotion-prod-irsa` trusted the
   staging service account name, `tak-situational-demo-sa`, but the chart names
   the account after the Helm release, and production's is

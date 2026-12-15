@@ -124,8 +124,14 @@ def get_or_create(mission: dict) -> bytes:
     A completed mission is immutable, so the first render is the only one. The
     mission records the key so a later delete can remove the file.
     """
+    # A recorded key means a report was stored. Without one, the lookup is for a
+    # key that has never been written, and S3 reports that as AccessDenied rather
+    # than NoSuchKey when the role cannot list the bucket. Once a key is recorded
+    # that denial is a real one — the role lost GetObject — and must surface
+    # instead of regenerating a report that was meant to stay immutable.
+    stored = bool(mission.get("report_key"))
     key = mission.get("report_key") or key_for(mission["_id"])
-    existing = storage.get(key)
+    existing = storage.get(key, missing_if_denied=not stored)
     if existing is not None:
         return existing
 

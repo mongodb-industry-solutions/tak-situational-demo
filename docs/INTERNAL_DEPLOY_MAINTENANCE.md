@@ -344,8 +344,7 @@ Push to `staging`. Drone builds and deploys.
 
 - **Production deploys on a push to `main`.** Its own pipeline builds its own
   images and deploys the Helm release `tak-situational-demo-prod` at
-  `tak-situational-demo.industrysolutions.prod.corp.mongodb.com`. It has not been
-  deployed yet.
+  `tak-situational-demo.industrysolutions.prod.corp.mongodb.com`.
 - **Connector config is not in version control.** The cloud connector lives in
   the Ditto Portal, so it can drift from
   `infra/k8s/ditto/30-mongo-connector.yaml` (which describes the self-hosted
@@ -367,9 +366,10 @@ Push to `staging`. Drone builds and deploys.
   443 (step 3), and `ist-genymotion-staging-irsa` has `ec2:StartInstances` and
   `ec2:StopInstances` on the two instance ARNs plus `ec2:DescribeInstances`.
   `environment/staging.yaml` points at that role, and the chart's service account
-  (`tak-situational-demo-sa`) is the one its trust policy allows. Production has
-  the same arrangement under `ist-genymotion-prod-irsa`. Production deploys on a
-  push to `main`, and it has not been deployed yet.
+  (`tak-situational-demo-sa`, the release name plus `-sa`) is the one its trust
+  policy allows. Production has the same arrangement under
+  `ist-genymotion-prod-irsa`, but its release is `tak-situational-demo-prod`, so
+  the account it trusts is `tak-situational-demo-prod-sa`, not the staging one.
 - **The simulated devices.** ALPHA (`i-06e01625d532c2807`) and BRAVO
   (`i-0e9cd2a3e5f1d8645`) are in `us-east-1`, account `275662791714`, launched
   from the Android 16 AMI (`ami-09ec5d80b0e576a78`). The Android 15 Marketplace

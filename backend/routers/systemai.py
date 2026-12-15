@@ -347,6 +347,22 @@ def _load_history(session_id: str) -> list[dict]:
     return []
 
 
+def _provider_messages(history: list[dict]) -> list[dict]:
+    """History reduced to what a provider accepts.
+
+    Stored turns also carry ts_ms, so a mission replay can place each one on
+    the timeline. The Anthropic gateway rejects a message with anything beyond
+    role and content ("Extra inputs are not permitted"), so the first turn of a
+    session worked and every later one failed. Ollama ignores the extra field
+    today; sending it the same shape keeps the two paths from drifting.
+    """
+    return [
+        {"role": m.get("role"), "content": m.get("content")}
+        for m in history
+        if m.get("content")
+    ]
+
+
 def _save_exchange(session_id: str, user_msg: str, ai_reply: str) -> None:
     now_ms = int(time.time() * 1000)
     _db.get_collection("ai_sessions").update_one(
@@ -399,7 +415,9 @@ def _run_agent_anthropic(
     mission_id: str | None = None,
 ) -> tuple[str, dict | None]:
     client = _get_anthropic_client()
-    messages: list[dict] = history + [{"role": "user", "content": user_msg}]
+    messages: list[dict] = _provider_messages(history) + [
+        {"role": "user", "content": user_msg}
+    ]
     # The last moment a tool found. The replay player seeks to it; the model
     # still writes the reply itself.
     moment: dict | None = None
@@ -452,7 +470,7 @@ def _run_agent_ollama(
     import httpx  # lazy — matches the pattern used elsewhere in the backend
 
     messages: list[dict] = [{"role": "system", "content": _system_prompt(callsigns)}]
-    messages += history
+    messages += _provider_messages(history)
     messages.append({"role": "user", "content": user_msg})
     moment: dict | None = None
 

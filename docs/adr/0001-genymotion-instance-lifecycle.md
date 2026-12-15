@@ -72,8 +72,12 @@ is assumed always-on and the endpoints only manage the browser session.
 - `ec2:DescribeInstances` is read-only but account-wide. It is the minimum AWS
   allows for that action.
 - Staging and production are separate roles only because each cluster has its own
-  OIDC provider. Their permissions match. Production deploys on a push to `main`,
-  so the role is unused until the first one.
+  OIDC provider. Their permissions match. The subjects they trust do not: the
+  chart names the service account after the Helm release, and production's
+  release is `tak-situational-demo-prod`, so `ist-genymotion-prod-irsa` trusts
+  `tak-situational-demo-prod-sa` where the staging role trusts
+  `tak-situational-demo-sa`. Trusting the staging name on prod makes every AWS
+  call fail before the role is assumed.
 - Another demo joins by editing both roles. Append its service account to the
   `TrustedDemos` condition and add a statement naming its instance ARNs, plus one
   for whatever S3 access is its own. The statement ids name the demo

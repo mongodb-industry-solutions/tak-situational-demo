@@ -148,6 +148,27 @@ model, deployment, external dependencies — rather than every commit.
 
 ### Fixed
 
+- A second message to LEAFY-AI failed on the deployed path. Each stored turn
+  carries `ts_ms` so a replay can place it on the timeline, and that history was
+  sent back to the model unchanged. The Anthropic gateway rejects a message with
+  any field beyond `role` and `content`, so the first turn worked and every later
+  one returned "Extra inputs are not permitted". History is now reduced to those
+  two fields before it is sent. `ts_ms` stays in storage.
+- Downloading a mission report failed on the deployed path with `s3:ListBucket`
+  denied on the shared bucket. Two calls needed a permission the pod's role
+  deliberately does not have. Generating a report first checked that the bucket
+  existed, so the bucket is now created on demand only for the local gateway.
+  It then fetched the report to see if one was already stored, and S3 answers a
+  `GetObject` for a key that does not exist with `AccessDenied` rather than
+  `NoSuchKey` when the caller cannot list the bucket. That denial is read as
+  "not stored" only while the mission has no recorded report key, which is the
+  first download; once a report has been stored the same denial is a real one
+  and surfaces instead of regenerating it.
+- Simulated missions failed on production. `ist-genymotion-prod-irsa` trusted the
+  staging service account name, `tak-situational-demo-sa`, but the chart names
+  the account after the Helm release, and production's is
+  `tak-situational-demo-prod`. The role now trusts `tak-situational-demo-prod-sa`.
+
 - Simulated devices opened every mission at their previous position and jumped
   to the command center once their screens connected. The backend now places
   each device before ATAK opens, and closes ATAK when a mission ends so a
